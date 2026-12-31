@@ -17,13 +17,17 @@ pub shareable extern service Mac {
     fn radio(@ptr url: [u8]) = "twm_tune"
     fn live(volume: f32) -> i32 = "twm_live"
     fn put(dst: u64, @ptr src: [f32], n: u64) -> u64 = "memmove"
+    fn call(@ptr url: [u8], peek: i32) = "twm_call"
+    fn more(mut n: u64, mut size: u64) -> i32 = "twm_more"
+    fn take(@ptr mut o: [u8], n: u64, url: i32) -> u64 = "twm_take"
+    fn hang() = "twm_hang"
 }
 
 @c_fn("twm_spent")
 @target(os: "macos")
 pub fn on_spent(user: u64, _q: u64, _b: u64) needs { Mac } { let _ = Mac.signal(user) }
 
-pub layer Os.Mac: Os needs { Mac, std.Unsafe, std.sys.Clock, std.os.Libc } {
+pub layer Os.Mac: Os needs { Mac, std.Unsafe, std.sys.Clock, std.os.Libc, std.sys.Fs, std.sys.Process } {
     fn open(mut o: Out) {
         o.dn = Mac.presses(0, 10)
         o.up = Mac.presses(0, 11)
@@ -89,4 +93,37 @@ pub layer Os.Mac: Os needs { Mac, std.Unsafe, std.sys.Clock, std.os.Libc } {
     fn nap(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
 
     fn leave() { std.os.exit(0) }
+
+    fn ver(exe: str) -> u64 { plist((try std.sys.Fs.read_text("$exe/${MAC[0]}")).ok() ?? "") }
+
+    fn run(what: str, how: str) -> bool {
+        let c = std.sys.command("/usr/bin/open")
+        if what.ends_with(".app") { std.sys.arg(mut c, "-n") }
+        std.sys.arg(mut c, what)
+        if !how.is_empty() { std.sys.arg(mut c, "--args"); std.sys.arg(mut c, how) }
+        match (try std.sys.Process.run_status(c)) { .Ok(o) => o.status is .Code { code: 0 }, _ => false }
+    }
+
+    fn call(url: str, peek: bool) -> Net {
+        let u = std.bytes.of_str(url)
+        u.push(0)
+        Mac.call(u, if peek { 1 } else { 0 })
+        Net {}
+    }
+
+    fn more(mut n: Net, mut b: Vec<u8>) -> bool {
+        let (got, size) = (0u64, 0u64)
+        let s = Mac.more(mut got, mut size)
+        n.got = got
+        n.size = size
+        if s < 1 { return s == 0 }
+        let u: Vec<u8> = Vec.filled(1024, 0)
+        u.truncate(Mac.take(mut u, 1024, 1))
+        for c in u { if c < 33 || c > 126 { break }; n.to.push_byte(c) }
+        b = Vec.filled(got, 0)
+        n.ok = Mac.take(mut b, got, 0) == got
+        false
+    }
+
+    fn hang(_n: Net) { Mac.hang() }
 }

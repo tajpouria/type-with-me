@@ -1,0 +1,215 @@
+namespace twm
+
+const HOME: str = "https://github.com/tajpouria/type-with-me/releases"
+const WIN: [str; 3] = ["vcruntime140.dll", "licenses.txt", "type-with-me.exe"]
+const MAC: [str; 5] = ["Contents/Info.plist", "Contents/MacOS/type-with-me", "Contents/Resources/icon.icns", "Contents/Resources/licenses.txt", "Contents/_CodeSignature/CodeResources"]
+
+pub struct News { pub ver: Atomic<u64>, pub want: Atomic<u64>, pub step: Atomic<u64>, pub part: Atomic<u64> }
+
+pub fn News.new() -> News { News { ver: zero(), want: zero(), step: zero(), part: zero() } }
+
+fn mac() -> bool { std.os.target() is .MacOs }
+
+pub fn ver(s: str) -> u64 {
+    let v: u64 = 0
+    let part: u64 = 0
+    let n: u64 = 0
+    let dots: u64 = 0
+    for i in 0..=s.len() {
+        let b: u8 = if i < s.len() { s.byte(i) } else { '.' }
+        if b == '.' {
+            if n == 0 || part > 65535 || dots > 2 { return 0 }
+            v = v * 65536 + part
+            part = 0
+            n = 0
+            dots += 1
+        } else {
+            if b < '0' || b > '9' || n > 4 || (n > 0 && part == 0) { return 0 }
+            part = part * 10 + (b - '0').to_u64()
+            n += 1
+        }
+    }
+    if dots == 3 { v } else { 0 }
+}
+
+pub fn plist(t: str) -> u64 {
+    let k = "<key>CFBundleShortVersionString</key><string>"
+    let i = t.find(k) ?? return 0
+    let j = t.find_from("</string>", i + k.len()) ?? return 0
+    ver(t[i + k.len()..j])
+}
+
+pub fn newer(url: str, mine: u64) -> (u64, str) {
+    let at = "$HOME/tag/"
+    if mine == 0 || !url.starts_with(at) { return (0, "") }
+    let tag = url[at.len()..url.len()].clone()
+    let v = ver(if tag.starts_with("v") { tag[1..tag.len()] } else { tag })
+    if v > mine { (v, tag) } else { (0, "") }
+}
+
+pub fn sum_of(b: Vec<u8>, name: str) -> str {
+    for c in b { if c > 126 { return "" } }
+    let r = ""
+    for l in (std.text.from_utf8_slice(b) ?? "").lines() {
+        if l.len() != name.len() + 66 || !l.ends_with(name) || (l.byte(64) != ' ' && l.byte(64) != '*') || (l.byte(65) != ' ' && l.byte(65) != '*') { continue }
+        if !r.is_empty() { return "" }
+        r = l[0..64].clone()
+    }
+    for i in 0..r.len() { let c = r.byte(i); if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) { return "" } }
+    r
+}
+
+pub fn unpack(z: Vec<u8>, root: str, names: [str]) -> Vec<Vec<u8>> fails { zip.Error } {
+    let a = zip.Archive.from_bytes(z)?
+    let n: u64 = 0
+    for e in a.entries() { if !e.path.ends_with("/") { n += 1 } }
+    if n != names.len() { fail zip.Error.Missing }
+    let r: Vec<Vec<u8>> = []
+    for s in names { r.push(a.bytes("$root$s", zip.Options.default())?) }
+    r
+}
+
+fn home(exe: str) -> str { std.path.parent(exe) ?? "." }
+fn parts(exe: str) -> Vec<str> { [std.path.join(home(exe), WIN[0]), std.path.join(home(exe), WIN[1]), exe.clone()] }
+fn aside(p: str) -> str { if p.ends_with(".exe") { "$p.old.exe" } else { "$p.twm-old" } }
+fn stage(exe: str) -> str { "${home(exe)}/.type-with-me" }
+
+fn put(p: str, d: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let f = std.sys.AtomicFile.create(p, 493)?
+    try { f.write_all(d)? } catch { e => { std.sys.AtomicFile.abort(move f); fail e } }
+    std.sys.AtomicFile.commit_durable(move f, .Stable)?
+}
+
+fn ours(p: str, d: Vec<u8>) -> bool needs { std.sys.Fs } {
+    let .Some(was) = (try std.sys.Fs.read(p)).ok() else { return false }
+    if was.len() < 40 || d.len() < 40 || was == d { return false }
+    for i in 0..40u64 { if was[i] != d[i] { return false } }
+    true
+}
+
+pub fn swap(p: str, old: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let kept = (try std.sys.Fs.link_os(std.path.OsPath.from_str(p), std.path.OsPath.from_str(old))).is_ok()
+    if kept && (try std.sys.Fs.rename("$p.twm-new", p)).is_ok() { return }
+    let out = if kept { "$p.twm-out" } else { old.clone() }
+    std.sys.Fs.rename(p, out)?
+    try { std.sys.Fs.rename("$p.twm-new", p)? } catch { e => { let _ = try std.sys.Fs.rename(out, p); fail e } }
+}
+
+pub fn undo(exe: str) needs { std.sys.Fs } {
+    if mac() { let _ = try std.sys.Fs.exchange("${stage(exe)}/type with me.app", exe); return }
+    for p in parts(exe) { let _ = try std.sys.Fs.rename(aside(p), p) }
+}
+
+pub fn clean(exe: str) needs { std.sys.Fs } {
+    if exe.is_empty() { return }
+    if mac() { let _ = try std.sys.Fs.remove_tree(stage(exe)); return }
+    for p in parts(exe) {
+        if !(std.sys.Fs.exists(p) ?? false) { continue }
+        for q in ["$p.twm-new", "$p.twm-out", aside(p)] { let _ = try std.sys.Fs.remove(q) }
+    }
+}
+
+pub fn place(exe: str, d: Vec<Vec<u8>>) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    clean(exe)
+    if mac() {
+        let app = "${stage(exe)}/type with me.app"
+        for i in 0..MAC.len() {
+            let p = "$app/${MAC[i]}"
+            std.sys.Fs.make_dir_all(home(p))?
+            put(p, d[i])?
+        }
+        let c = std.sys.command("/usr/bin/codesign")
+        std.sys.arg(mut c, "--verify")
+        std.sys.arg(mut c, "--strict")
+        std.sys.arg(mut c, app)
+        if !(std.sys.Process.run_status(c)?.status is .Code { code: 0 }) { fail std.sys.io(.Invalid, app) }
+        std.sys.Fs.exchange(app, exe)?
+        return
+    }
+    let ps = parts(exe)
+    let go: Vec<str> = []
+    for i in 0..3u64 { if i == 2 || ours(ps[i], d[i]) { put("${ps[i]}.twm-new", d[i])?; go.push(ps[i].clone()) } }
+    try { for p in go { swap(p, aside(p))? } } catch { e => { undo(exe); fail e } }
+}
+
+pub fn me() -> str needs { std.sys.Fs, std.sys.Process } {
+    let p = std.sys.Process.self_path() ?? ""
+    if mac() { return if p.ends_with(".app/${MAC[1]}") { p[0..p.len() - MAC[1].len() - 1].clone() } else { "" } }
+    if p.ends_with(".old.exe") {
+        let b = p[0..p.len() - 8].clone()
+        if !(std.sys.Fs.exists(b) ?? true) { let _ = try std.sys.Fs.rename(p, b) }
+        if std.sys.Fs.exists(b) ?? false { return b }
+    }
+    if p.ends_with(".exe") { p } else { "" }
+}
+
+fn fetch(news: News, w: u64, url: str, max: u64) -> Vec<u8> needs { Os } {
+    let end = std.perf.now_ns() + 900000000000
+    let b: Vec<u8> = []
+    let n = Os.call(url, false)
+    let ok = true
+    while ok && Os.more(mut n, mut b) {
+        if n.size > 0 { set(news.part, n.got * 100 / n.size) }
+        ok = n.got <= max && n.size <= max && std.perf.now_ns() < end && get(news.want) == w
+    }
+    Os.hang(n)
+    if !ok || !n.ok || n.got > max || (n.size > 0 && n.got != n.size) { b.clear() }
+    b
+}
+
+fn bring(news: News, w: u64, exe: str, v: u64, tag: str) -> bool needs { Os, std.sys.Fs, std.sys.Process } {
+    if exe.is_empty() || exe.contains("/AppTranslocation/") { return false }
+    let name = "type-with-me-${ver_text(v)}-${if mac() { "mac-arm64" } else { "windows-x64" }}.zip"
+    let z = fetch(news, w, "$HOME/download/$tag/$name", 67108864)
+    if z.is_empty() { return false }
+    let sum = sum_of(fetch(news, w, "$HOME/download/$tag/SHA256SUMS.txt", 4096), name)
+    if sum.is_empty() || std.enc.hex_str(std.crypto.sha256(z)) != sum || get(news.want) != w { return false }
+    let .Some(d) = (try { if mac() { unpack(z, "type with me.app/", MAC)? } else { unpack(z, "", WIN)? } }).ok() else { return false }
+    if (try place(exe, d)).is_ok() { return true }
+    clean(exe)
+    false
+}
+
+pub fn updater(bus: Bus, news: News, exe: str) needs { Os, std.sys.Fs, std.sys.Process } {
+    for _ in 0..50u64 { if get(bus.stop) != 0 { return }; Os.nap(100) }
+    clean(exe)
+    let n = Os.call("$HOME/latest", true)
+    let b: Vec<u8> = []
+    for _ in 0..300u64 { if !Os.more(mut n, mut b) { break } }
+    Os.hang(n)
+    let (v, tag) = newer(n.to, Os.ver(exe))
+    if v == 0 { return }
+    set(news.ver, v)
+    let last: u64 = 0
+    let ready = false
+    while get(bus.stop) == 0 {
+        Os.nap(50)
+        let w = get(news.want)
+        if w == 0 || w == last { continue }
+        last = w
+        set(news.part, 0)
+        set(news.step, w * 4 + 1)
+        if !ready { ready = bring(news, w, exe, v, tag) }
+        set(news.step, w * 4 + if ready { 2 } else { 3 })
+    }
+}
+
+fn held(lock: str) -> bool needs { std.sys.Fs } {
+    let .Some(l) = (try std.sys.Fs.try_lock_path(lock)).ok() ?? .None else { return true }
+    std.sys.Fs.Lock.release(move l)
+    false
+}
+
+pub fn relay(exe: str, lock: str) needs { Os, std.sys.Fs } {
+    if Os.run(exe, "") {
+        for _ in 0..20u64 {
+            Os.nap(1000)
+            if !held(lock) { continue }
+            Os.nap(1500)
+            if held(lock) { return }
+            break
+        }
+    }
+    undo(exe)
+    let _ = Os.run(exe, "failed")
+}

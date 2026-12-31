@@ -550,6 +550,17 @@ fn hud(mut p: Px, a: App) {
     p.box(128, 17, 7, 1, c)
     p.box(130, 14, 3, 3, c)
     if a.treat() && !bag { p.box(135, 6, 4, 4, 0); p.box(136, 6, 3, 3, 4) }
+    if a.up != .None {
+        let on = a.hot == .New || a.card == .New
+        p.frame(109, 7, 13, 13, 3, if on { 3 } else { 0 })
+        let c: u8 = if on { 0 } else { 3 }
+        p.box(115, 9, 1, 6, c)
+        for i in 0..3i64 { p.dot(113 + i, 12 + i, c); p.dot(117 - i, 12 + i, c) }
+        p.box(112, 16, 1, 2, c)
+        p.box(118, 16, 1, 2, c)
+        p.box(112, 17, 7, 1, c)
+        if !on { p.box(119, 6, 4, 4, 0); p.box(120, 6, 3, 3, 4) }
+    }
     let on = a.hot == .Menu || a.card == .Menu
     p.frame(141, 7, 13, 13, 3, if on { 3 } else { 0 })
     for i in 0..3i64 { p.box(144, 10 + i * 3, 7, 1, if on { 0 } else { 3 }) }
@@ -590,6 +601,16 @@ fn bye(mut p: Px, a: App) {
     p.mid("are you sure?", 72, 66, 3)
     btn(mut p, "yes", 34, 82, 36, a.hot == .Yes)
     btn(mut p, "no", 74, 82, 36, a.hot == .No)
+}
+
+fn fresh(mut p: Px, a: App) {
+    sheet(mut p, 18, 54, 108, 50)
+    xbox(mut p, 109, 58, a.hot == .Close)
+    p.mid(if a.up == .Fail { "update failed" } else { "version ${ver_text(a.ver)}" }, 72, 61, 3)
+    if a.up == .Ready { btn(mut p, "update", 27, 81, 90, a.hot == .Get); return }
+    if a.up == .Fail { btn(mut p, "open page", 27, 81, 90, a.hot == .Page); return }
+    p.frame(27, 81, 90, 13, 3, 0)
+    p.box(29, 83, (86 * a.part / 100).to_i64(), 9, 3)
 }
 
 fn scene(mut p: Px, a: App) {
@@ -636,6 +657,7 @@ fn cards(mut p: Px, a: App) {
     match a.card {
         .None => {}
         .Bye => bye(mut p, a)
+        .New => fresh(mut p, a)
         .Shop => { p.from(0, 0); shop(mut p, a) }
         .Menu => {
             sheet(mut p, 8, 20, 128, 136)
@@ -688,6 +710,7 @@ pub fn App.hit(a: App, x0: i64, y0: i64) -> Hot {
         return .Room
     }
     if within(x0, y0, 139, 5, 16, 16) { return .Menu }
+    if a.up != .None && within(x0, y0, 107, 5, 16, 16) { return .New }
     if within(x0, y0, 123, 5, 16, 16) || within(x0, y0, 158 - text_w("${a.s.coins}"), 21, 22, 12) { return .Shop }
     match a.card {
         .Menu => {
@@ -699,6 +722,11 @@ pub fn App.hit(a: App, x0: i64, y0: i64) -> Hot {
             if within(x, y, 119, 44, 13, 13) { return .Close }
             if within(x, y, 17, 105, 110, 13) { return if a.pomo == .Off || x < 72 { .Go } else { .Skip } }
             return rows(x, y, 61, 20, 2, false)
+        }
+        .New => {
+            if within(x, y, 109, 58, 13, 13) { return .Close }
+            if within(x, y, 27, 81, 90, 13) { return if a.up == .Ready { .Get } else if a.up == .Fail { .Page } else { .Room } }
+            return .Room
         }
         .Shop => {
             if within(x0, y0, 151, 50, 13, 13) { return .Close }
@@ -734,6 +762,7 @@ fn hint(a: App) -> str {
         .Shop => "shop: ${a.s.coins} coins"
         .Look { i } => GOODS[i]
         .Buy { i } => if a.s.owns(i) || a.s.coins >= PRICE[i] { GOODS[i] } else { "${GOODS[i]}: ${PRICE[i] - a.s.coins} more coins" }
+        .New => "new version"
         .Shut => "close"
         _ => ""
     }

@@ -2,6 +2,7 @@ namespace twm
 
 pub struct Out { ac: u64 = 0, rc: u64 = 0, ev: u64 = 0, size: u64 = 0, hook: u64 = 0, run: u64 = 0, last: u64 = 0, retry: u64 = 0, dn: u32 = 0, up: u32 = 0, bufs: [u64; 4] = [0; 4] }
 pub struct Deck { rd: u64 = 0 }
+pub struct Net { h: [u64; 3] = [0; 3], got: u64 = 0, size: u64 = 0, ok: bool = false, to: str = "" }
 
 pub shareable extern service Blob { fn keys(@ptr o: [u8], at: u64, n: u64) = "twm_keys" }
 
@@ -16,4 +17,9 @@ pub service Os {
     fn front(title: str, force: bool)
     fn nap(ms: u64)
     fn leave()
+    fn ver(exe: str) -> u64
+    fn run(what: str, how: str) -> bool
+    fn call(url: str, peek: bool) -> Net
+    fn more(mut n: Net, mut b: Vec<u8>) -> bool
+    fn hang(n: Net)
 }

@@ -145,8 +145,10 @@ fn store(s: Save, mut last: str) needs { std.sys.Env, std.sys.Fs } {
     } catch { _ => {} }
 }
 
-fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.WindowHost } {
+fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.sys.Process, std.tasks.Tasks, ui.WindowHost } {
     let bus = Bus.new()
+    let news = News.new()
+    let exe = me()
     let pcm: std.sync.Channel<Pcm> = std.sync.Channel.new(224)
     let cues: std.sync.Channel<Fx> = std.sync.Channel.new(32)
     let t0 = std.perf.now_ns()
@@ -156,11 +158,12 @@ fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.W
         std.sync.Channel.release(move cues)
         return 0
     }
-    defer std.sys.Fs.Lock.release(move only)
     scope {
         let a = fork { engine(bus, pcm, cues) }
         let b = fork { tuner(bus, pcm, t0 / 1000000) }
         let u = Ui { a: App.start(load()), img: ui.ImageId.none() }
+        let c = fork { updater(bus, news, exe) }
+        if std.sys.Env.arg(0) == .Some("failed") { u.a.up = .Fail; u.a.card = .New }
         if u.a.naming { u.pane = .Name }
         let last: str = ""
         let r = ui.app.Runner.open<Pane, Msg>()
@@ -209,7 +212,10 @@ fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.W
             u.a.fx.clear()
             u.a.s.x = u.ox.to_i64()
             u.a.s.y = u.oy.to_i64()
-            if u.a.quit { break }
+            u.a.hear(get(news.ver), get(news.step), get(news.part))
+            set(news.want, if u.a.up == .Load { u.a.tries } else { 0 })
+            if u.a.web { u.a.web = false; let _ = Os.run("$HOME/latest", "") }
+            if u.a.quit || u.a.up == .Done { break }
             if u.front > 2 { u.front -= 2 } else if u.front > 0 { Os.front("type with me", u.front == 2); u.front = 0 }
             let pane: Pane = if u.a.naming { .Name } else { .Room }
             if pane != u.pane { u.pane = pane; u.img = ui.ImageId.none(); u.ink = 99; u.grip = .None; u.a.hot = .None; u.front = 4; continue }
@@ -228,11 +234,15 @@ fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.W
             }
         }
         store(u.a.s, mut last)
-        set(bus.stop, 1)
+        if u.a.up == .Done { set(bus.kvol, 0); set(bus.air, 0); set(bus.gen, tuned + 1) } else { set(bus.stop, 1) }
         r.close()
+        std.sys.Fs.Lock.release(move only)
+        if u.a.up == .Done { relay(exe, "${dir()}/lock") }
         Os.leave()
+        set(bus.stop, 1)
         a.join_ok()
         b.join_ok()
+        c.join_ok()
     }
     std.sync.Channel.release(move pcm)
     std.sync.Channel.release(move cues)
@@ -240,7 +250,7 @@ fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.W
 }
 
 pub fn main() -> u8 {
-    if std.os.target() is .Windows { return provide { std.Unsafe, Win, WinGet, Com, Os.Windows, Blob, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, ui.WindowHost } { live() } }
-    if std.os.target() is .MacOs { return provide { std.Unsafe, Mac, Os.Mac, Blob, std.os.Libc, std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, ui.WindowHost } { live() } }
+    if std.os.target() is .Windows { return provide { std.Unsafe, Win, WinGet, Com, Os.Windows, Blob, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks, ui.WindowHost } { live() } }
+    if std.os.target() is .MacOs { return provide { std.Unsafe, Mac, Os.Mac, Blob, std.os.Libc, std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess, std.tasks.PoolTasks, ui.WindowHost } { live() } }
     2
 }

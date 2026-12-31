@@ -280,7 +280,10 @@ test "every screen paints at every hour in every ink" {
             a.pal = [Pal.Sit, Pal.Rise, Pal.Out, Pal.Away, Pal.In, Pal.Sip, Pal.Back][(h % 7)]
             a.px = 0.0 - h.to_f32()
             a.strokes = h * 77
-            a.card = [Card.None, Card.Shop, Card.Menu, Card.Clock, Card.Bye][(h % 5)]
+            a.card = [Card.None, Card.Shop, Card.Menu, Card.Clock, Card.Bye, Card.New][((h + ink) % 6)]
+            a.up = [Up.None, Up.Ready, Up.Load, Up.Fail][(h % 4)]
+            a.ver = h * 4294967296
+            a.part = h * 4
             a.naming = h % 6 == 5
             a.tick(h * 91234, h * 60 + 7, 1)
             paint(mut p, a)
@@ -334,5 +337,133 @@ test "every sound pack loads and every kind of key is heard in it" {
         m.render(mut out, 480, bus, pcm)
         for x in out { assert x == 0.0 }
         std.sync.Channel.release(move pcm)
+    }
+}
+
+test "only plain versions count" {
+    assert ver("0.1.0") == 65536 && ver("1.2.3") == 4295098371 && ver_text(ver("10.20.30")) == "10.20.30" && ver("65535.65535.65535") == 281474976710655
+    for s in ["", "1", "1.2", "1.2.3.4", "1..3", ".1.2", "1.2.", "1.2.3-rc1", "v1.2.3", "01.2.3", "1.2.03", "1.2.65536", "1.2.999999", "-1.2.3", "1.2.3 ", "1.2.x", "1.2.\u{663}", "99999999999999999999.1.1"] { assert ver(s) == 0 }
+    let up = [ver("0.0.9"), ver("0.1.0"), ver("0.1.1"), ver("0.2.0"), ver("0.10.0"), ver("1.0.0"), ver("1.0.10"), ver("2.0.0")]
+    for i in 1..up.len() { assert up[i] > up[i - 1] }
+}
+
+test "only a newer release of this app is offered" {
+    let mine = ver("0.1.0")
+    assert newer("$HOME/tag/0.2.0", mine).0 == ver("0.2.0") && newer("$HOME/tag/0.2.0", mine).1 == "0.2.0"
+    assert newer("$HOME/tag/v0.2.0", mine).0 == ver("0.2.0") && newer("$HOME/tag/v0.2.0", mine).1 == "v0.2.0"
+    for s in ["", HOME, "$HOME/tag/", "$HOME/tag/v", "$HOME/tag/0.1.0", "$HOME/tag/0.0.9", "$HOME/tag/vv0.2.0", "$HOME/tag/0.2.0/", "$HOME/tag/0.2.0?a", "$HOME/tag/../0.2.0", "https://github.com/else/type-with-me/releases/tag/0.2.0", "http://github.com/tajpouria/type-with-me/releases/tag/0.2.0"] { assert newer(s, mine).0 == 0 }
+    assert newer("$HOME/tag/0.2.0", 0).0 == 0
+}
+
+test "a mac app knows its version" {
+    assert plist("<dict><key>CFBundleShortVersionString</key><string>0.3.1</string><key>CFBundleVersion</key><string>9</string></dict>") == ver("0.3.1")
+    for s in ["", "<key>CFBundleShortVersionString</key>", "<key>CFBundleShortVersionString</key><string>0.3.1", "<key>CFBundleShortVersionString</key><string>beta</string>"] { assert plist(s) == 0 }
+}
+
+test "checksums are read strictly" {
+    let h = std.enc.hex_str(std.crypto.sha256(std.bytes.of_str("abc")))
+    assert h == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    let z = "0000000000000000000000000000000000000000000000000000000000000000"
+    for t in ["$z  b-1.zip\n$h  a-1.zip\n", "$h *a-1.zip\r\n"] { assert sum_of(std.bytes.of_str(t), "a-1.zip") == h }
+    for t in ["", "$h", "$h a-1.zip", "$h  a-1.zip.exe", "$h  ./a-1.zip", "$h  xa-1.zip", "${h[1..64]}  a-1.zip", "g${h[1..64]}  a-1.zip", "$h  a-1.zip\n$z  a-1.zip", "$h  a-1.zip\n\u{e9}"] { assert sum_of(std.bytes.of_str(t), "a-1.zip").is_empty() }
+}
+
+fn packed(names: Vec<str>) -> Vec<u8> {
+    let a = zip.Archive.new()
+    for n in names { let _ = try a.put(n, std.bytes.of_str("data of $n"), .Deflated) }
+    a.to_bytes()
+}
+
+test "only the expected files come out of a download" {
+    let d = unpack(packed(["licenses.txt", "type-with-me.exe", "vcruntime140.dll"]), "", WIN)?
+    for i in 0..3u64 { assert d[i] == std.bytes.of_str("data of ${WIN[i]}") }
+    let m: Vec<str> = ["type with me.app/", "type with me.app/Contents/"]
+    for s in MAC { m.push("type with me.app/$s") }
+    assert unpack(packed(m), "type with me.app/", MAC)?.len() == 5
+    m.push("type with me.app/Contents/MacOS/more")
+    assert (try unpack(packed(m), "type with me.app/", MAC)).is_err()
+    assert (try unpack(packed(["licenses.txt", "type-with-me.exe"]), "", WIN)).is_err()
+    assert (try unpack(packed(["licenses.txt", "type-with-me.exe", "vcruntime140.dll", "extra.dll"]), "", WIN)).is_err()
+    assert (try unpack(packed(["licenses.txt", "../type-with-me.exe", "vcruntime140.dll"]), "", WIN)).is_err()
+    let z = packed(["licenses.txt", "type-with-me.exe", "vcruntime140.dll"])
+    z.truncate(z.len() - 30)
+    assert (try unpack(z, "", WIN)).is_err() && (try unpack([], "", WIN)).is_err()
+}
+
+test "the update icon only shows for a new version" {
+    let a = app()
+    a.hear(0, 0, 0)
+    assert a.up == .None && a.hit(115, 13) == .Bar
+    a.hear(ver("0.2.0"), 0, 0)
+    assert a.up == .Ready && a.card == .None && a.hit(115, 13) == .New && a.hit(131, 13) == .Shop
+    a.hot = .New
+    assert hint(a) == "new version"
+    a.act(.New, false)
+    assert a.card == .New && a.up == .Ready && a.hit(90, 107) == .Get && a.hit(133, 84) == .Close
+    a.act(a.hit(133, 84), false)
+    assert a.card == .None && a.up == .Ready
+    assert 72 + text_w("version 99.99.99") / 2 < 109 && 72 + text_w("update failed") / 2 < 109
+}
+
+test "an update loads, finishes and never listens to an older try" {
+    let a = app()
+    a.hear(ver("0.2.0"), 0, 0)
+    a.act(.New, false)
+    a.act(.Get, false)
+    assert a.up == .Load && a.tries == 1 && a.hit(90, 107) == .Room
+    a.hear(a.ver, 5, 40)
+    assert a.up == .Load && a.part == 40
+    a.act(.Close, false)
+    a.hear(a.ver, 5, 60)
+    assert a.up == .Ready
+    a.act(.New, false)
+    a.act(.Get, false)
+    a.hear(a.ver, 7, 90)
+    assert a.up == .Load && a.part == 0 && a.tries == 2
+    a.hear(a.ver, 10, 100)
+    assert a.up == .Done && !a.quit
+}
+
+test "a failed update offers the page and can be tried again" {
+    let a = app()
+    a.hear(ver("0.2.0"), 0, 0)
+    a.act(.New, false)
+    a.act(.Get, false)
+    a.hear(a.ver, 7, 10)
+    assert a.up == .Fail && a.card == .New && !a.web && a.hit(90, 107) == .Page
+    a.act(.Page, false)
+    assert a.web && a.card == .None
+    a.hear(a.ver, 7, 10)
+    assert a.up == .Ready
+    a.up = .Fail
+    a.ver = 0
+    a.hear(0, 0, 0)
+    assert a.up == .None
+}
+
+@target(os: "windows")
+test "new files go in and the old ones can come back" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.SystemProcess } {
+        let t = std.r#test.TempDir.keep(move std.r#test.TempDir.with_prefix("twm")?)
+        let exe = std.path.join(t, "my app.exe")
+        let dll = std.path.join(t, "vcruntime140.dll")
+        let txt = std.path.join(t, "licenses.txt")
+        let long = "the same first words in both of these files, then "
+        std.sys.write_text(exe, "old")?
+        std.sys.write_text(dll, "${long}old")?
+        std.sys.write_text(txt, "my own notes about licenses, not from this app at all")?
+        std.sys.write_text("$txt.old", "mine")?
+        let d: Vec<Vec<u8>> = [std.bytes.of_str("${long}new"), std.bytes.of_str("${long}new"), std.bytes.of_str("new")]
+        place(exe, d)?
+        assert std.sys.Fs.read_text(exe)? == "new" && std.sys.Fs.read_text(dll)? == "${long}new" && std.sys.Fs.read_text(txt)?.starts_with("my own") && std.sys.Fs.read_text("$exe.old.exe")? == "old"
+        undo(exe)
+        assert std.sys.Fs.read_text(exe)? == "old" && std.sys.Fs.read_text(dll)? == "${long}old"
+        place(exe, d)?
+        clean(exe)
+        assert std.sys.Fs.list(t)?.len() == 4 && std.sys.Fs.read_text("$txt.old")? == "mine" && std.sys.Fs.read_text(exe)? == "new"
+        std.sys.Fs.rename(exe, "$exe.old.exe")?
+        clean(exe)
+        assert std.sys.Fs.read_text("$exe.old.exe")? == "new"
+        std.sys.Fs.remove_tree(t)?
     }
 }

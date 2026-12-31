@@ -8,8 +8,9 @@ pub const NAMES: [str; 14] = ["momo", "pip", "juno", "otis", "wren", "miso", "be
 pub const TAPS: u64 = 6
 pub const SIZES: [str; 4] = ["small", "medium", "large", "extra large"]
 
-@derive(Copy, Eq, Show) pub enum Hot { None, Room, Menu, Shut, Radio, Clock, Keys, Pal, Close, Go, Skip, Yes, No, Shelf, Bar, Shop, Who, Dice, Del, Ok, Row { i: u64, up: bool }, Level { i: u64, v: u64 }, Letter { c: u8 }, Flip { up: bool }, Buy { i: u64 }, Look { i: u64 } }
-@derive(Copy, Eq, Show) pub enum Card { None, Menu, Clock, Shop, Bye }
+@derive(Copy, Eq, Show) pub enum Hot { None, Room, Menu, Shut, Radio, Clock, Keys, Pal, Close, Go, Skip, Yes, No, Shelf, Bar, Shop, Who, Dice, Del, Ok, Row { i: u64, up: bool }, Level { i: u64, v: u64 }, Letter { c: u8 }, Flip { up: bool }, Buy { i: u64 }, Look { i: u64 }, New, Get, Page }
+@derive(Copy, Eq, Show) pub enum Card { None, Menu, Clock, Shop, Bye, New }
+@derive(Copy, Eq, Show) pub enum Up { None, Ready, Load, Done, Fail }
 @derive(Copy, Eq, Show) pub enum Pomo { Off, Work, Rest }
 @derive(Copy, Eq, Show) pub enum Pal { Sit, Rise, Out, Away, In, Sip, Back }
 @derive(Copy, Eq, Show) pub enum Fx { Click, Blip, Tune, Ring, Done, Haha, Key }
@@ -70,6 +71,11 @@ pub struct App {
     pub drop: u64 = 0
     pub placed: u64 = 0
     pub vol: u64 = 0
+    pub up: Up = .None
+    pub ver: u64 = 0
+    pub part: u64 = 0
+    pub tries: u64 = 0
+    pub web: bool = false
     pub fx: Vec<Fx> = []
 }
 
@@ -89,6 +95,16 @@ pub fn App.typing(a: App) -> bool { a.strokes > 0 && a.since() < 900 }
 pub const IDLE: u64 = 60000
 pub fn App.reading(a: App) -> bool { a.pal == .Sit && a.pomo == .Work && a.since() > IDLE && a.grin < a.now && a.ring < a.now }
 pub fn App.asleep(a: App) -> bool { a.pal == .Sit && a.since() > IDLE && a.ring < a.now && !a.naming && a.pomo != .Work }
+
+pub fn ver_text(v: u64) -> str { "${v >> 32}.${(v >> 16) & 65535}.${v & 65535}" }
+
+pub fn App.hear(mut a: App, ver: u64, step: u64, part: u64) {
+    if ver > 0 { a.ver = ver; if a.up == .None { a.up = .Ready } }
+    if a.card != .New && (a.up == .Load || a.up == .Fail) { a.up = if a.ver > 0 { .Ready } else { .None } }
+    if a.up != .Load || step / 4 != a.tries { return }
+    a.part = std.num.min(part, 100)
+    if step % 4 == 2 { a.up = .Done } else if step % 4 == 3 { a.up = .Fail }
+}
 
 pub fn pack_of(name: str) -> u64 {
     for i in 0..PACKS.len() { if PACKS[i] == name { return i } }
@@ -216,6 +232,9 @@ pub fn App.act(mut a: App, h: Hot, alt: bool) {
         .Menu => a.card = if a.card == .Menu { .None } else { .Menu }
         .Clock => a.card = if a.card == .Clock { .None } else { .Clock }
         .Shop => a.card = if a.card == .Shop { .None } else { .Shop }
+        .New => a.card = if a.card == .New { .None } else { .New }
+        .Get => if a.up == .Ready { a.up = .Load; a.part = 0; a.tries += 1 } else { return }
+        .Page => { a.web = true; a.card = .None }
         .Flip { up } => a.page = spin(a.page, up, 6)
         .Buy { i } => f = a.trade(i)
         .Close => a.card = .None

@@ -30,6 +30,24 @@ pub shareable extern service Win {
     fn vk(@ptr o: [u32], src: u64, n: u64) -> u64 = "memcpy"
     fn sleep(ms: u32) = "Sleep"
     fn exit(code: u32) = "ExitProcess"
+    fn res(h: u64, id: u64, kind: u64) -> u64 = "FindResourceW"
+    fn res_load(h: u64, r: u64) -> u64 = "LoadResource"
+    fn res_at(h: u64) -> u64 = "LockResource"
+    fn res_get(@ptr mut o: [u32], src: u64, n: u64) -> u64 = "memcpy"
+    fn shell(h: u64, verb: u64, @ptr what: [u16], how: u64, dir: u64, show: i32) -> u64 = "ShellExecuteW"
+    fn start(@ptr what: [u16], @ptr mut cmd: [u16], pa: u64, ta: u64, keep: i32, flags: u32, env: u64, dir: u64, @ptr mut si: [u64], @ptr mut pi: [u64]) -> i32 = "CreateProcessW"
+    fn quiet(mode: u32) -> u32 = "SetErrorMode"
+    fn web(@ptr agent: [u16], proxy: u32, name: u64, bypass: u64, flags: u32) -> u64 = "WinHttpOpen"
+    fn web_time(h: u64, find: i32, join: i32, send: i32, get: i32) -> i32 = "WinHttpSetTimeouts"
+    fn web_host(h: u64, @ptr host: [u16], port: u16, r: u32) -> u64 = "WinHttpConnect"
+    fn web_ask(h: u64, @ptr verb: [u16], @ptr path: [u16], ver: u64, refer: u64, types: u64, flags: u32) -> u64 = "WinHttpOpenRequest"
+    fn web_set(h: u64, k: u32, @ptr v: [u32], n: u32) -> i32 = "WinHttpSetOption"
+    fn web_send(h: u64, head: u64, hn: u32, body: u64, bn: u32, all: u32, ctx: u64) -> i32 = "WinHttpSendRequest"
+    fn web_wait(h: u64, r: u64) -> i32 = "WinHttpReceiveResponse"
+    fn web_num(h: u64, k: u32, name: u64, mut v: u32, mut n: u32, ix: u64) -> i32 = "WinHttpQueryHeaders"
+    fn web_text(h: u64, k: u32, name: u64, @ptr mut v: [u16], mut n: u32, ix: u64) -> i32 = "WinHttpQueryHeaders"
+    fn web_read(h: u64, @ptr mut o: [u8], n: u32, mut got: u32) -> i32 = "WinHttpReadData"
+    fn web_end(h: u64) -> i32 = "WinHttpCloseHandle"
 }
 
 @target(os: "windows")
@@ -236,4 +254,57 @@ pub layer Os.Windows: Os needs { Win, WinGet, Com, std.Unsafe } {
     fn nap(ms: u64) { Win.sleep(ms.to_u32()) }
 
     fn leave() { Win.exit(0) }
+
+    fn ver(_exe: str) -> u64 {
+        let r = Win.res(0, 1, 16)
+        let p = if r == 0 { 0 } else { Win.res_at(Win.res_load(0, r)) }
+        if p == 0 { return 0 }
+        let v: [u32; 4] = [0; 4]
+        let _ = Win.res_get(mut v, p + 40, 16)
+        if v[0] == 0xfeef04bd { v[2].to_u64() * 65536 + (v[3] >> 16).to_u64() } else { 0 }
+    }
+
+    fn run(what: str, how: str) -> bool {
+        if what.starts_with("https:") { return Win.shell(0, 0, wide(what), 0, 0, 1) > 32 }
+        let _ = Win.quiet(1)
+        let si: [u64; 13] = [0; 13]
+        let pi: [u64; 3] = [0; 3]
+        si[0] = 104
+        let c = std.sys.utf8_to_utf16_nul("\"$what\" $how")
+        Win.start(std.sys.utf8_to_utf16_nul(what), mut c, 0, 0, 0, 0, 0, 0, mut si, mut pi) != 0
+    }
+
+    fn call(url: str, peek: bool) -> Net {
+        let n = Net {}
+        let cut = url.find_from("/", 8) ?? return n
+        n.h[0] = Win.web(wide("Mozilla/5.0"), 4, 0, 0, 0)
+        let _ = Win.web_time(n.h[0], 10000, 10000, 10000, 15000)
+        n.h[1] = Win.web_host(n.h[0], wide(url[8..cut]), 443, 0)
+        n.h[2] = Win.web_ask(n.h[1], wide(if peek { "HEAD" } else { "GET" }), wide(url[cut..url.len()]), 0, 0, 0, 0x800000)
+        if Win.web_set(n.h[2], 63, [if peek { 7 } else { 5 }], 4) == 0 || Win.web_send(n.h[2], 0, 0, 0, 0, 0, 0) == 0 || Win.web_wait(n.h[2], 0) == 0 { return n }
+        let v: u32 = 0
+        let k: u32 = 4
+        if Win.web_num(n.h[2], 0x20000013, 0, mut v, mut k, 0) == 0 { return n }
+        n.ok = v == if peek { 302 } else { 200 }
+        if !n.ok { return n }
+        if !peek { if Win.web_num(n.h[2], 0x20000005, 0, mut v, mut k, 0) != 0 { n.size = v.to_u64() }; return n }
+        let t: Vec<u16> = Vec.filled(1024, 0)
+        k = 2046
+        if Win.web_text(n.h[2], 33, 0, mut t, mut k, 0) == 0 { return n }
+        for c in t { if c < 33 || c > 126 { break }; n.to.push_byte(c.to_u8()) }
+        n
+    }
+
+    fn more(mut n: Net, mut b: Vec<u8>) -> bool {
+        if !n.ok { return false }
+        let c: Vec<u8> = Vec.filled(65536, 0)
+        let k: u32 = 0
+        n.ok = Win.web_read(n.h[2], mut c, 65536, mut k) != 0
+        c.truncate(k.to_u64())
+        n.got += k.to_u64()
+        b.append_copy(c)
+        n.ok && k > 0
+    }
+
+    fn hang(n: Net) { for i in 0..3u64 { if n.h[2 - i] != 0 { let _ = Win.web_end(n.h[2 - i]) } } }
 }
