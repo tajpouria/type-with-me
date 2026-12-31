@@ -88,7 +88,7 @@ fn on(mut u: Ui, move m: Msg, mut c: ui.Cmds<Msg>) {
             if u.grip is .Some(g) {
                 let dx = x - g.0
                 let dy = y - g.1
-                if u.moved || dx * dx + dy * dy > 20.0 { u.moved = true; u.ox += dx; u.oy += dy; u.a.s.placed = true }
+                if u.moved || dx * dx + dy * dy > 20.0 { u.moved = true; u.ox += dx; u.oy += if mac() { -dy } else { dy }; u.a.s.placed = true }
             }
         }
         .Up => {
@@ -195,6 +195,13 @@ fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.sys.Process, std.
                         }
                     }
                 } else if u.grip is .None { u.ox += ow - u.pt(W); u.oy += oh - u.pt(H) }
+            }
+            if mac() && u.moved {
+                let _ = r.with_window(u.pane) { mut w =>
+                    let _ = w.set_panel_origin(u.ox, u.oy)
+                    if w.panel_origin() is .Some(o) { u.ox = o.0; u.oy = o.1 }
+                }
+                if u.grip is .None { u.moved = false }
             }
             let (mins, day) = Os.time()
             u.a.tick(now, mins, day)

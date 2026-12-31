@@ -4,6 +4,14 @@ fn app() -> App { App.start(Save { name: "momo", work: 25, rest: 5 }) }
 
 fn run(mut a: App, ms: u64) { for _ in 0..ms / 50 { let t = a.now + 50; a.tick(t, 600, 1) } }
 
+test "the window follows the mouse when dragged" {
+    let u = Ui { a: app(), img: ui.ImageId.none(), scale: 2.0, ox: 500.0, oy: 300.0 }
+    let c: ui.Cmds<Msg> = ui.Cmds.new()
+    on(mut u, .Down { x: 50.0, y: 50.0, alt: false }, mut c)
+    on(mut u, .Move { x: 60.0, y: 70.0 }, mut c)
+    assert u.ox == 510.0 && u.oy == if mac() { 280.0 } else { 320.0 }
+}
+
 test "words are guessed from key releases only" {
     let a = app()
     a.tap(500, 0)
