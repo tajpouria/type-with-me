@@ -116,12 +116,12 @@ pub fn Mixer.load(mut m: Mixer, pack: u64) needs { Blob } {
         let n = c[2].to_u64()
         if c[0].to_u64() == pack {
             let b: Vec<u8> = Vec.filled(n * 2, 0)
-            Blob.keys(b, at, n * 2)
+            Blob.wav(b, at + 44, n * 2)
             let d: Vec<f32> = Vec.with_capacity(n)
             for i in 0..n { d.push((b[i * 2].to_u16() | (b[i * 2 + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0) }
             m.bank.push(Clip { kind: c[1].to_u64(), d })
         }
-        at += n * 2
+        at += n * 2 + 44
     }
     if m.bank.is_empty() && pack > 0 { for i in 0..9u64 { m.bank.push(Clip { kind: if i > 5 { 8 } else { 0 }, d: retro(PACKS[pack] == "gameboy", i % 6, i > 5) }) } }
 }

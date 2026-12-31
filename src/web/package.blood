@@ -6,7 +6,7 @@ Package {
         Dep { name: "audio.sfx", source: .Blood }
     ]
     ffi: Ffi {
-        symbols: ["twm_keys", "web_*"]
+        symbols: ["twm_sounds", "web_*"]
         common: Link { ld_flags: ["--allow-undefined"] }
     }
 }

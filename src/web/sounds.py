@@ -2,7 +2,7 @@ import re,sys,base64,array
 root,out=sys.argv[1:3]
 s=open(root+'/packs.blood').read()
 clips=[tuple(map(int,m)) for m in re.findall(r'\[(\d+), (\d+), (\d+)\]',s)]
-raw=open(root+'/keys.bin','rb').read()
+raw=b''.join(open(root+'/'+f,'rb').read()[44:] for f in re.findall(r'"(sounds/[^"]+)"',open(root+'/sounds.c').read()))
 want=[12]
 cap={0:8,1:2,2:1,3:1}
 res={};at=0

@@ -4,7 +4,7 @@ pub struct Out { ac: u64 = 0, rc: u64 = 0, ev: u64 = 0, size: u64 = 0, hook: u64
 pub struct Deck { rd: u64 = 0 }
 pub struct Net { h: [u64; 3] = [0; 3], got: u64 = 0, size: u64 = 0, ok: bool = false, to: str = "" }
 
-pub shareable extern service Blob { fn keys(@ptr o: [u8], at: u64, n: u64) = "twm_keys" }
+pub shareable extern service Blob { fn wav(@ptr o: [u8], at: u64, n: u64) = "twm_sounds" }
 
 pub service Os {
     fn open(mut o: Out)
