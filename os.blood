@@ -1,0 +1,19 @@
+namespace twm
+
+pub struct Out { ac: u64 = 0, rc: u64 = 0, ev: u64 = 0, size: u64 = 0, hook: u64 = 0, run: u64 = 0, last: u64 = 0, retry: u64 = 0, dn: u32 = 0, up: u32 = 0, bufs: [u64; 4] = [0; 4] }
+pub struct Deck { rd: u64 = 0 }
+
+pub shareable extern service Blob { fn keys(@ptr o: [u8], at: u64, n: u64) = "twm_keys" }
+
+pub service Os {
+    fn open(mut o: Out)
+    fn wait(mut o: Out, mut taps: Vec<u8>) -> u64
+    fn play(mut o: Out, pcm: Vec<f32>, n: u64)
+    fn tune(url: str) -> Deck
+    fn read(d: Deck, vol: u64, mut pcm: Vec<f32>) -> bool
+    fn stop(d: Deck)
+    fn time() -> (u64, i64)
+    fn front(title: str, force: bool)
+    fn nap(ms: u64)
+    fn leave()
+}

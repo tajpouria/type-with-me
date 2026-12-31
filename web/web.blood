@@ -1,0 +1,107 @@
+namespace twm
+
+struct Stage { a: App, p: Px, fx: Vec<u32> = [] }
+
+fn fill(mut o: [f32], d: Vec<f32>) -> u32 {
+    for i in 0..std.num.min(o.len(), d.len()) { o[i] = d[i] }
+    d.len().to_u32()
+}
+
+@export("web_make") pub fn make() -> u64 {
+    std.hot.try_box_new(Stage { a: App.start(Save { name: "pip" }), p: Px.new() }).ok() ?? 0
+}
+
+@export("web_tick") pub fn tick(h: u64, now: f64, mins: u32) {
+    let _ = std.hot.try_with_box_mut<Stage, ()>(h) { mut s =>
+        s.a.tick(now.to_u64(), mins.to_u64() % 1440, 1)
+        for f in s.a.fx { s.fx.push(match f { .Click => 0, .Blip => 1, .Tune => 2, .Ring => 3, .Done => 4, .Haha => 5, .Key => 6 }) }
+        s.a.fx.clear()
+    }
+}
+
+@export("web_draw") pub fn draw(h: u64, mut o: [u8]) {
+    let _ = std.hot.try_with_box_mut<Stage, ()>(h) { mut s =>
+        paint(mut s.p, s.a)
+        for i in 0..std.num.min(o.len(), s.p.d.len()) { o[i] = s.p.d[i] }
+    }
+}
+
+@export("web_fx") pub fn fx(h: u64) -> u32 { std.hot.try_with_box_mut<Stage, u32>(h) { mut s => if s.fx.is_empty() { 99 } else { s.fx.pop() ?? 99 } } ?? 99 }
+
+@export("web_tap") pub fn tap(h: u64, dn: u32, up: u32) { let _ = std.hot.try_with_box_mut<Stage, ()>(h) { mut s => s.a.tap(dn.to_u64(), up.to_u64()) } }
+
+@export("web_move") pub fn point(h: u64, x: i32, y: i32, over: u32) {
+    let _ = std.hot.try_with_box_mut<Stage, ()>(h) { mut s =>
+        s.a.mx = x.to_i64()
+        s.a.my = y.to_i64()
+        s.a.hot = if over == 0 { .None } else { s.a.hit(x.to_i64(), y.to_i64()) }
+    }
+}
+
+@export("web_click") pub fn click(h: u64, x: i32, y: i32) -> u32 {
+    std.hot.try_with_box_mut<Stage, u32>(h) { mut s =>
+        let t = s.a.hit(x.to_i64(), y.to_i64())
+        if t == .Shut || t == .Who || t == .Menu { return 0 }
+        if t == .Keys { return 2 }
+        s.a.act(t, false)
+        match t { .None | .Room => 0, .Radio => 3, .Pal => 4, _ => 1 }
+    } ?? 0
+}
+
+@export("web_set") pub fn set_to(h: u64, k: u32, v: f64) {
+    let _ = std.hot.try_with_box_mut<Stage, ()>(h) { mut s =>
+        let n = v.to_u64()
+        match k {
+            0 => s.a.s.ink = n % PAL.len()
+            1 => s.a.s.taps = n * TAPS
+            2 => { s.a.s.done = n; s.a.s.paid = n }
+            3 => s.a.s.base = n
+            4 => s.a.s.coins = n
+            5 => s.a.s.own = n & 0xffffff
+            6 => s.a.s.room = n & 0x3ffff
+            7 => s.a.key_t = s.a.now - std.num.min(n, s.a.now)
+            8 => { s.a.pomo = if n == 0 { .Off } else if n == 1 { .Work } else { .Rest }; s.a.ring = 0 }
+            9 => s.a.until = s.a.now + n
+            10 => { s.a.pal = if n == 0 { .Sit } else { .Sip }; s.a.px = if n == 0 { 0.0 } else { -26.0 }; s.a.pal_t = s.a.now }
+            11 => { s.a.card = if n == 0 { .None } else if n == 1 { .Shop } else { .Clock }; s.a.fresh = 0 }
+            12 => { if s.a.s.air != n { s.a.tune = s.a.now }; s.a.s.air = n % 7 }
+            13 => s.a.live = n
+            14 => s.a.beat = n
+            15 => s.a.page = n % 6
+            16 => s.a.pal_t = s.a.now - std.num.min(n, s.a.now)
+            17 => s.a.strokes = n
+            18 => { s.a.party = 0; s.a.grin = 0; s.a.woke = 0; s.a.ring = 0; s.a.drop = 0; s.a.fresh = 0; s.fx.clear(); s.a.fx.clear() }
+            19 => s.a.s.work = n
+            20 => s.a.s.rest = n
+            _ => {}
+        }
+    }
+}
+
+@export("web_get") pub fn get_of(h: u64, k: u32) -> u32 {
+    std.hot.try_with_box_mut<Stage, u32>(h) { mut s =>
+        match k {
+            0 => s.a.words().to_u32()
+            1 => s.a.s.coins.to_u32()
+            2 => s.a.s.air.to_u32()
+            3 => if s.a.asleep() { 1 } else { 0 }
+            4 => if s.a.pal == .Sit { 0 } else if s.a.pal == .Away { 1 } else if s.a.pal == .Sip { 2 } else { 3 }
+            5 => if s.a.party > s.a.now { 1 } else { 0 }
+            6 => s.a.s.done.to_u32()
+            7 => match s.a.card { .None => 0, .Shop => 1, .Clock => 2, _ => 3 }
+            8 => s.a.page.to_u32()
+            9 => s.a.s.own.to_u32()
+            10 => if s.a.pomo == .Off { 0 } else if s.a.pomo == .Work { 1 } else { 2 }
+            11 => match s.a.hot { .None | .Room | .Shelf | .Bar | .Look { .. } | .Menu | .Shut => 0, _ => 1 }
+            _ => 0
+        }
+    } ?? 0
+}
+
+@export("web_cue") pub fn cue(k: u32, mut o: [f32]) -> u32 { fill(mut o, cue_clip([Fx.Click, .Blip, .Tune, .Ring, .Done, .Haha][(k.to_u64() % 6)])) }
+
+@export("web_tape") pub fn tape_part(seed: u32, part: u32, mut o: [f32]) -> u32 {
+    let d = tape(seed.to_u64(), part.to_u64())
+    vinyl(mut d, part.to_u64(), 0.72)
+    fill(mut o, d)
+}

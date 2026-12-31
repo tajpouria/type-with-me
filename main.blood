@@ -1,0 +1,246 @@
+namespace twm
+
+@derive(Copy, Eq) pub enum Msg { Tick, Down { x: f32, y: f32, alt: bool }, Move { x: f32, y: f32 }, Up, Leave, Wheel { up: bool }, Type { v: u64 }, Del, Enter, Bye }
+@derive(Copy, Eq, Show) pub enum Pane { Room, Name }
+
+pub struct Ui {
+    a: App
+    img: ui.ImageId
+    ink: u64 = 99
+    pane: Pane = .Room
+    scale: f32 = 0.0
+    k: u64 = 2
+    ox: f32 = 0.0
+    oy: f32 = 0.0
+    grip: Option<(f32, f32)> = .None
+    held: Hot = .None
+    alt: bool = false
+    moved: bool = false
+    front: u64 = 0
+}
+
+fn Ui.pt(u: Ui, n: i64) -> f32 { (n * u.k.to_i64()).to_f32() / std.f32.max(u.scale, 1.0) }
+fn Ui.cell(u: Ui, v: f32) -> i64 { std.f32.floor(v / u.pt(1)).to_i64() }
+
+fn shell(u: Ui, mut sh: ui.app.Shell<Pane, Msg>) {
+    let ready = u.scale > 0.0
+    sh.window_with(u.pane, "type with me", ui.app.WindowSpec {
+        kind: .FloatingPanel {
+            size: ui.Size { w: u.pt(W), h: u.pt(H) }
+            origin: if ready { .Some(ui.app.Point { x: u.ox, y: u.oy }) } else { .None }
+            focus: if u.pane == .Name { .Activating } else { .NoKey }
+            close: .Ask
+            visible: ready && !u.img.is_none()
+        }
+    })
+    sh.on_close(.Bye)
+    let a = u.a
+    let busy = a.typing() || a.ring > a.now || a.party > a.now || a.grin > a.now || a.woke > a.now || a.now < a.tune + 800 || (a.pal != .Sit && a.pal != .Away && a.pal != .Sip) || a.naming
+    sh.every("t", std.time.millis(if busy { 40 } else if a.live > 0 || u.grip is .Some(_) { 66 } else { 125 }), .Tick)
+}
+
+fn pack(s: str) -> u64 {
+    let v: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let c: u8 = if b >= 'A' && b <= 'Z' { b + 32 } else { b }
+        if plain(c) && v < 72057594037927936 { v = v * 256 + c.to_u64() }
+    }
+    v
+}
+
+fn draw(_id: Pane, u: Ui, mut v: ui.View<Msg>) {
+    let bg = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(PAL[u.a.s.ink][0], 1.0)) })
+    v.col("wall", ui.Box { h: .Fill, style: bg }) { mut v =>
+        v.image("room", ui.Size { w: u.pt(W), h: u.pt(H) }, u.img)
+        v.on_input { move e =>
+            match e.kind {
+                .Down { button, .. } => .Send(.Down { x: e.x, y: e.y, alt: button == .Right })
+                .Move => .Send(.Move { x: e.x, y: e.y })
+                .Up { .. } => .Send(.Up)
+                .Cancel | .Leave => .Send(.Leave)
+                .Wheel { dy, .. } => .Send(.Wheel { up: dy < 0.0 })
+                .Text { text } if u.pane == .Name => .Send(.Type { v: pack(text) })
+                .Key { key, .. } if u.pane == .Name => if key == .Backspace { .Send(.Del) } else if key == .Enter { .Send(.Enter) } else { .Pass }
+                _ => .Pass
+            }
+        }
+    }
+}
+
+fn on(mut u: Ui, move m: Msg, mut c: ui.Cmds<Msg>) {
+    match move m {
+        .Tick => if u.pane == .Name { c.focus(ui.key("wall").child("room")) }
+        .Type { v } => for i in 0..8u64 { let b = (v >> (56 - i * 8)).to_u8(); if b > 0 { u.a.act(.Letter { c: b }, false) } }
+        .Del => u.a.act(.Del, false)
+        .Enter => u.a.act(.Ok, false)
+        .Bye => u.a.act(.Shut, false)
+        .Down { x, y, alt } => {
+            u.grip = .Some((x, y))
+            u.held = u.a.hit(u.cell(x), u.cell(y))
+            u.alt = alt
+            u.moved = false
+        }
+        .Move { x, y } => {
+            u.a.mx = u.cell(x)
+            u.a.my = u.cell(y)
+            u.a.hot = u.a.hit(u.a.mx, u.a.my)
+            if u.grip is .Some(g) {
+                let dx = x - g.0
+                let dy = y - g.1
+                if u.moved || dx * dx + dy * dy > 20.0 { u.moved = true; u.ox += dx; u.oy += dy; u.a.s.placed = true }
+            }
+        }
+        .Up => {
+            if !u.moved && u.grip is .Some(_) && u.held == u.a.hit(u.a.mx, u.a.my) {
+                let h = u.held
+                let alt = u.alt
+                u.a.act(h, alt)
+                u.front = if h is .Room | .Pal | .Keys | .Row { .. } | .Level { .. } { 2 } else { 1 }
+            }
+            u.grip = .None
+        }
+        .Leave => { u.a.hot = .None; u.a.mx = -1; u.a.my = -1; u.grip = .None }
+        .Wheel { up } => { let h = u.a.hot; u.a.wheel(h, up) }
+    }
+}
+
+fn blow(p: Px, k: u64, ink: u64, mut out: Vec<u8>) {
+    let w = W.to_u64() * k
+    if out.len() != w * H.to_u64() * k * 4 { out = Vec.filled(w * H.to_u64() * k * 4, 255) }
+    for y in 0..H.to_u64() {
+        let row = y * k * w * 4
+        for x in 0..W.to_u64() {
+            let c = PAL[ink][p.d[y * W.to_u64() + x].to_u64()]
+            for i in 0..k {
+                let o = row + (x * k + i) * 4
+                out[o] = (c >> 16).to_u8()
+                out[o + 1] = (c >> 8).to_u8()
+                out[o + 2] = c.to_u8()
+            }
+        }
+        for j in 1..k { out.copy_within(row + j * w * 4, row, w * 4) }
+    }
+}
+
+fn dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("APPDATA") is .Some(d) { return "$d/type-with-me" }
+    "${std.sys.Env.var("HOME") ?? "."}/Library/Application Support/type-with-me"
+}
+
+fn load() -> Save needs { std.sys.Env, std.sys.Fs } {
+    let p = "${dir()}/save"
+    let .Some(t) = (try std.sys.Fs.read_text("$p.json")).ok() else { return Save {} }
+    let s = try { std.json.decode<Save>(t)? } catch { _ => { let _ = try std.sys.Fs.write_atomic("$p.bad.json", t); Save {} } }
+    Save.fit(move s)
+}
+
+fn store(s: Save, mut last: str) needs { std.sys.Env, std.sys.Fs } {
+    let j = std.json.encode(s)
+    if j == last { return }
+    try {
+        std.sys.Fs.make_dir_all(dir())?
+        std.sys.Fs.write_atomic("${dir()}/save.json", j)?
+        last = move j
+    } catch { _ => {} }
+}
+
+fn live() -> u8 needs { Os, Blob, std.sys.Fs, std.sys.Env, std.tasks.Tasks, ui.WindowHost } {
+    let bus = Bus.new()
+    let pcm: std.sync.Channel<Pcm> = std.sync.Channel.new(224)
+    let cues: std.sync.Channel<Fx> = std.sync.Channel.new(32)
+    let t0 = std.perf.now_ns()
+    let _ = try std.sys.Fs.make_dir_all(dir())
+    let .Some(only) = (try std.sys.Fs.try_lock_path("${dir()}/lock")).ok() ?? .None else {
+        std.sync.Channel.release(move pcm)
+        std.sync.Channel.release(move cues)
+        return 0
+    }
+    defer std.sys.Fs.Lock.release(move only)
+    scope {
+        let a = fork { engine(bus, pcm, cues) }
+        let b = fork { tuner(bus, pcm, t0 / 1000000) }
+        let u = Ui { a: App.start(load()), img: ui.ImageId.none() }
+        if u.a.naming { u.pane = .Name }
+        let last: str = ""
+        let r = ui.app.Runner.open<Pane, Msg>()
+        let p = Px.new()
+        let old: Vec<u8> = []
+        let px: Vec<u8> = []
+        let saved: u64 = 0
+        let tuned: u64 = 0
+        let dn: u64 = 0
+        let up: u64 = 0
+        while r.next(mut u, shell, draw, on) {
+            let now = (std.perf.now_ns() - t0) / 1000000
+            let info = r.window(u.pane) ?? ui.WindowInfo {}
+            let k = std.num.clamp((info.scale * 1.6).to_u64() + u.a.s.size, 2, 9) - 1
+            if info.scale != u.scale || k != u.k {
+                let first = u.scale == 0.0
+                let (ow, oh) = (u.pt(W), u.pt(H))
+                u.scale = info.scale
+                u.k = k
+                if first {
+                    let _ = r.with_window(u.pane) { mut w =>
+                        u.ox = u.a.s.x.to_f32()
+                        u.oy = u.a.s.y.to_f32()
+                        if u.a.s.placed && w.set_panel_origin(u.ox, u.oy) { return }
+                        if w.window_display() is .Some(d) {
+                            let v = d.visible.to_array()
+                            u.ox = v[0] + v[2] - u.pt(W) - 28.0
+                            u.oy = v[1] + v[3] - u.pt(H) - 28.0
+                        }
+                    }
+                } else if u.grip is .None { u.ox += ow - u.pt(W); u.oy += oh - u.pt(H) }
+            }
+            let (mins, day) = Os.time()
+            u.a.tick(now, mins, day)
+            u.a.live = get(bus.live)
+            u.a.beat = get(bus.beat)
+            let (d2, u2) = (get(bus.dn), get(bus.up))
+            if !u.a.naming { u.a.tap(d2 - dn, u2 - up) }
+            dn = d2
+            up = u2
+            set(bus.keys, pack_of(u.a.s.sound))
+            set(bus.kvol, u.a.s.kvol)
+            set(bus.avol, u.a.s.avol)
+            if get(bus.air) != u.a.s.air { set(bus.air, u.a.s.air); tuned += 1; set(bus.gen, tuned) }
+            for f in u.a.fx { let _ = cues.try_send(f) }
+            u.a.fx.clear()
+            u.a.s.x = u.ox.to_i64()
+            u.a.s.y = u.oy.to_i64()
+            if u.a.quit { break }
+            if u.front > 2 { u.front -= 2 } else if u.front > 0 { Os.front("type with me", u.front == 2); u.front = 0 }
+            let pane: Pane = if u.a.naming { .Name } else { .Room }
+            if pane != u.pane { u.pane = pane; u.img = ui.ImageId.none(); u.ink = 99; u.grip = .None; u.a.hot = .None; u.front = 4; continue }
+            if now > saved + 4000 { saved = now; store(u.a.s, mut last) }
+            paint(mut p, u.a)
+            if p.d != old || u.ink != u.a.s.ink || px.len() != (W * H * 4).to_u64() * u.k * u.k {
+                old = p.d.clone()
+                u.ink = u.a.s.ink
+                blow(p, u.k, u.ink, mut px)
+                let id = u.img
+                let (iw, ih) = (W.to_u64() * u.k, H.to_u64() * u.k)
+                let _ = r.with_window(u.pane) { mut w => id = w.replace_image(id, px, iw, ih) }
+                if u.img.is_none() && u.front == 0 { u.front = 3 }
+                u.img = id
+                r.invalidate(u.pane)
+            }
+        }
+        store(u.a.s, mut last)
+        set(bus.stop, 1)
+        r.close()
+        Os.leave()
+        a.join_ok()
+        b.join_ok()
+    }
+    std.sync.Channel.release(move pcm)
+    std.sync.Channel.release(move cues)
+    0
+}
+
+pub fn main() -> u8 {
+    if std.os.target() is .Windows { return provide { std.Unsafe, Win, WinGet, Com, Os.Windows, Blob, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, ui.WindowHost } { live() } }
+    if std.os.target() is .MacOs { return provide { std.Unsafe, Mac, Os.Mac, Blob, std.os.Libc, std.sys.Clock.Live, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, ui.WindowHost } { live() } }
+    2
+}

@@ -1,0 +1,239 @@
+namespace twm
+
+@repr(C) @derive(Copy) pub struct WMsg { hwnd: u64 = 0, id: u32 = 0, w: u64 = 0, l: i64 = 0, time: u32 = 0, x: i32 = 0, y: i32 = 0, pad: u32 = 0 }
+@repr(C) @derive(Copy) pub struct WFmt { tag: u16 = 3, ch: u16 = 2, rate: u32 = 48000, bps: u32 = 384000, align: u16 = 8, bits: u16 = 32, cb: u16 = 0 }
+@repr(C) @derive(Copy) pub struct WTime { y: u16 = 0, m: u16 = 0, wd: u16 = 0, d: u16 = 0, h: u16 = 0, mi: u16 = 0, s: u16 = 0, ms: u16 = 0 }
+
+@target(os: "windows")
+pub shareable extern service Win {
+    fn co_init(r: u64, f: u32) -> i32 = "CoInitializeEx"
+    fn co_make(@ptr clsid: [u8], outer: u64, ctx: u32, @ptr iid: [u8], mut out: u64) -> i32 = "CoCreateInstance"
+    fn event(sec: u64, manual: i32, init: i32, name: u64) -> u64 = "CreateEventW"
+    fn wait(n: u32, @ptr h: [u64], ms: u32, mask: u32, flags: u32) -> u32 = "MsgWaitForMultipleObjectsEx"
+    fn peek(mut m: WMsg, hwnd: u64, lo: u32, hi: u32, rm: u32) -> i32 = "PeekMessageW"
+    fn hook(id: i32, f: std.ffi.CFn<fn(i32, u64, u64) -> u64>, mod: u64, tid: u32) -> u64 = "SetWindowsHookExW"
+    @c_symbol("twm_key") fn key_fn() -> std.ffi.CFn<fn(i32, u64, u64) -> u64>
+    fn next(h: u64, n: i32, w: u64, l: u64) -> u64 = "CallNextHookEx"
+    fn tid() -> u32 = "GetCurrentThreadId"
+    fn post(tid: u32, m: u32, w: u64, l: i64) -> i32 = "PostThreadMessageW"
+    fn put(dst: u64, @ptr src: [f32], n: u64) -> u64 = "memcpy"
+    fn mf_start(v: u32, f: u32) -> i32 = "MFStartup"
+    fn mf_type(mut out: u64) -> i32 = "MFCreateMediaType"
+    fn mf_url(@ptr url: [u16], attr: u64, mut out: u64) -> i32 = "MFCreateSourceReaderFromURL"
+    fn time(mut t: WTime) = "GetLocalTime"
+    fn fore() -> u64 = "GetForegroundWindow"
+    fn raise(h: u64) -> i32 = "SetForegroundWindow"
+    fn find(parent: u64, after: u64, cls: u64, @ptr title: [u16]) -> u64 = "FindWindowExW"
+    fn owner(h: u64, mut pid: u32) -> u32 = "GetWindowThreadProcessId"
+    fn pid() -> u32 = "GetCurrentProcessId"
+    fn class(h: u64, @ptr o: [u16], n: i32) -> i32 = "GetClassNameW"
+    fn vk(@ptr o: [u32], src: u64, n: u64) -> u64 = "memcpy"
+    fn sleep(ms: u32) = "Sleep"
+    fn exit(code: u32) = "ExitProcess"
+}
+
+@target(os: "windows")
+pub shareable extern service WinGet { fn get(@ptr dst: [f32], src: u64, n: u64) -> u64 = "memcpy" }
+
+@target(os: "windows")
+pub shareable extern service Com {
+    @indirect fn call(fp: u64, this: u64, a: u64, b: u64, c: u64) -> i32
+    @indirect fn out(fp: u64, this: u64, mut o: u64) -> i32
+    @indirect fn out1(fp: u64, this: u64, a: u64, mut o: u64) -> i32
+    @indirect fn out2(fp: u64, this: u64, a: u64, b: u64, mut o: u64) -> i32
+    @indirect fn iid(fp: u64, this: u64, @ptr iid: [u8], mut o: u64) -> i32
+    @indirect fn act(fp: u64, this: u64, @ptr iid: [u8], ctx: u64, p: u64, mut o: u64) -> i32
+    @indirect fn init(fp: u64, this: u64, mode: u64, flags: u64, dur: i64, per: i64, w: WFmt, sess: u64) -> i32
+    @indirect fn guid(fp: u64, this: u64, @ptr k: [u8], @ptr v: [u8]) -> i32
+    @indirect fn num(fp: u64, this: u64, @ptr k: [u8], v: u64) -> i32
+    @indirect fn read(fp: u64, this: u64, s: u64, c: u64, mut ix: u64, mut fl: u64, mut ts: u64, mut smp: u64) -> i32
+    @indirect fn lock(fp: u64, this: u64, mut p: u64, mx: u64, mut n: u64) -> i32
+}
+
+pub fn kind(vk: u32) -> i64 {
+    match vk {
+        0x20 => 1
+        0x0d => 2
+        0x08 | 0x2e => 3
+        0x09 | 0x10 | 0x11 | 0x12 | 0x14 | 0x1b | 0x5b | 0x5c => 4
+        _ => if (vk >= 0xa0 && vk <= 0xa5) || (vk >= 0x21 && vk <= 0x2d) || (vk >= 0x70 && vk <= 0x87) { 4 } else { 0 }
+    }
+}
+
+@c_fn("twm_key")
+@target(os: "windows")
+pub fn on_key(n: i32, w: u64, l: u64) -> u64 needs { Win } {
+    if n == 0 {
+        let v: [u32; 1] = [0]
+        let _ = Win.vk(v, l, 4)
+        let _ = Win.post(Win.tid(), 0x8000, w, kind(v[0]))
+    }
+    Win.next(0, n, w, l)
+}
+
+fn wide(s: str) -> Vec<u16> {
+    let w: Vec<u16> = []
+    for i in 0..s.len() { w.push(s.byte(i).to_u16()) }
+    w.push(0)
+    w
+}
+
+fn vt(o: u64, i: u64) -> u64 needs { std.Unsafe } {
+    std.ffi.Ptr.from_raw<u64>(std.ffi.Ptr.from_raw<u64>(o).read() + i * 8).read()
+}
+
+fn drop_com(o: u64) needs { Com, std.Unsafe } { if o != 0 { let _ = Com.call(vt(o, 2), o, 0, 0, 0) } }
+
+fn guid(s: str) -> Vec<u8> {
+    let h: Vec<u8> = []
+    let v: u64 = 0
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '-' { continue }
+        v = v * 16 + (if c >= 'a' { c - 87 } else { c - '0' }).to_u64()
+        n += 1
+        if n % 2 == 0 { h.push(v.to_u8()); v = 0 }
+    }
+    let o: Vec<u8> = [h[3], h[2], h[1], h[0], h[5], h[4], h[7], h[6]]
+    for i in 8..16u64 { o.push(h[i]) }
+    o
+}
+
+fn device(mut o: Out) needs { Win, Com, std.Unsafe } {
+    let _ = Win.co_init(0, 0)
+    if o.hook == 0 { o.hook = Win.hook(13, Win.key_fn(), 0, 0) }
+    if o.ev == 0 { o.ev = Win.event(0, 0, 0, 0) }
+    drop_com(o.rc)
+    drop_com(o.ac)
+    o.rc = 0
+    o.ac = 0
+    o.retry = std.perf.now_ns() + 2000000000
+    let en: u64 = 0
+    let dev: u64 = 0
+    let ac: u64 = 0
+    let rc: u64 = 0
+    let size: u64 = 0
+    if Win.co_make(guid("bcde0395-e52f-467c-8e3d-c4579291692e"), 0, 23, guid("a95664d2-9614-4f35-a746-de8db63617e6"), mut en) < 0 { return }
+    let a = Com.out2(vt(en, 4), en, 0, 0, mut dev)
+    drop_com(en)
+    if a < 0 { return }
+    let b = Com.act(vt(dev, 3), dev, guid("1cb9ad4c-dbfa-4c32-b178-c2f568a703b2"), 23, 0, mut ac)
+    drop_com(dev)
+    if b < 0 { return }
+    if Com.init(vt(ac, 3), ac, 0, 0x88140000, 200000, 0, WFmt {}, 0) < 0 || Com.call(vt(ac, 13), ac, o.ev, 0, 0) < 0 || Com.out(vt(ac, 4), ac, mut size) < 0 || Com.iid(vt(ac, 14), ac, guid("f294acfc-3146-4483-a7bf-addca7c260e2"), mut rc) < 0 || Com.call(vt(ac, 10), ac, 0, 0, 0) < 0 {
+        drop_com(rc)
+        drop_com(ac)
+        return
+    }
+    o.ac = ac
+    o.rc = rc
+    o.size = size & 0xffffffff
+}
+
+pub layer Os.Windows: Os needs { Win, WinGet, Com, std.Unsafe } {
+    fn open(mut o: Out) { device(mut o) }
+
+    fn wait(mut o: Out, mut taps: Vec<u8>) -> u64 {
+        let _ = Win.wait(1, [o.ev], if o.ac == 0 { 10 } else { 100 }, 0x4ff, 4)
+        let m = WMsg {}
+        while Win.peek(mut m, 0, 0, 0, 1) != 0 {
+            if m.id != 0x8000 { continue }
+            let now = std.perf.now_ns() / 1000000
+            if m.w == 0x100 || m.w == 0x104 {
+                o.run += 1
+                if o.run < 3 || (o.run < 5 && now - o.last > 60) { taps.push(m.l.to_u8()) }
+                o.last = now
+            } else { taps.push(m.l.to_u8() + 8); o.run = 0 }
+        }
+        if o.ac == 0 { if std.perf.now_ns() > o.retry { device(mut o) }; return 480 }
+        let pad: u64 = 0
+        if Com.out(vt(o.ac, 6), o.ac, mut pad) < 0 { device(mut o); return 0 }
+        o.size - std.num.min(pad & 0xffffffff, o.size)
+    }
+
+    fn play(mut o: Out, pcm: Vec<f32>, n: u64) {
+        if o.ac == 0 || n == 0 { return }
+        let p: u64 = 0
+        if Com.out1(vt(o.rc, 3), o.rc, n, mut p) < 0 || p == 0 { return }
+        let _ = Win.put(p, pcm, n * 8)
+        let _ = Com.call(vt(o.rc, 4), o.rc, n, 0, 0)
+    }
+
+    fn tune(url: str) -> Deck {
+        let _ = Win.co_init(0, 0)
+        let _ = Win.mf_start(0x20070, 0)
+        let rd: u64 = 0
+        let mt: u64 = 0
+        if Win.mf_url(wide(url), 0, mut rd) < 0 || rd == 0 { return Deck {} }
+        if Win.mf_type(mut mt) < 0 { drop_com(rd); return Deck {} }
+        let _ = Com.guid(vt(mt, 24), mt, guid("48eba18e-f8c9-4687-bf11-0a74c9f96a8f"), guid("73647561-0000-0010-8000-00aa00389b71"))
+        let _ = Com.guid(vt(mt, 24), mt, guid("f7e34c9a-42e8-4714-b74b-cb29d72c35e5"), guid("00000003-0000-0010-8000-00aa00389b71"))
+        let _ = Com.num(vt(mt, 21), mt, guid("37e48bf5-645e-4c5b-89de-ada9e29b696a"), 2)
+        let _ = Com.num(vt(mt, 21), mt, guid("5faeeae7-0290-4c31-9e8a-c534f68d9dba"), 48000)
+        let _ = Com.num(vt(mt, 21), mt, guid("f2deb57f-40fa-4764-aa33-ed4f2d1ff669"), 32)
+        let ok = Com.call(vt(rd, 7), rd, 0xfffffffd, 0, mt)
+        drop_com(mt)
+        if ok < 0 { drop_com(rd); return Deck {} }
+        Deck { rd }
+    }
+
+    fn read(d: Deck, _vol: u64, mut pcm: Vec<f32>) -> bool {
+        pcm.clear()
+        let ix: u64 = 0
+        let fl: u64 = 0
+        let ts: u64 = 0
+        let smp: u64 = 0
+        if Com.read(vt(d.rd, 9), d.rd, 0xfffffffd, 0, mut ix, mut fl, mut ts, mut smp) < 0 || (fl & 3) != 0 { drop_com(smp); return false }
+        if smp == 0 { return true }
+        let mb: u64 = 0
+        let p: u64 = 0
+        let n: u64 = 0
+        if Com.out(vt(smp, 41), smp, mut mb) >= 0 {
+            if Com.lock(vt(mb, 3), mb, mut p, 0, mut n) >= 0 {
+                pcm = Vec.filled((n & 0xffffffff) / 4, 0.0)
+                if pcm.len() > 0 { let _ = WinGet.get(pcm, p, pcm.len() * 4) }
+                let _ = Com.call(vt(mb, 4), mb, 0, 0, 0)
+            }
+            drop_com(mb)
+        }
+        drop_com(smp)
+        true
+    }
+
+    fn stop(d: Deck) { drop_com(d.rd) }
+
+    fn time() -> (u64, i64) {
+        let t = WTime {}
+        Win.time(mut t)
+        (t.h.to_u64() * 60 + t.mi.to_u64(), t.y.to_i64() * 372 + t.m.to_i64() * 31 + t.d.to_i64())
+    }
+
+    fn front(title: str, force: bool) {
+        let fg = Win.fore()
+        if fg != 0 && !force {
+            let c: Vec<u16> = Vec.filled(32, 0)
+            let _ = Win.class(fg, c, 31)
+            let shell = false
+            for n in ["CabinetWClass", "Progman", "WorkerW", "Shell_TrayWnd"] {
+                let same = true
+                for i in 0..=n.len() { if c[i] != (if i < n.len() { n.byte(i).to_u16() } else { 0 }) { same = false } }
+                if same { shell = true }
+            }
+            if !shell { return }
+        }
+        let h: u64 = 0
+        let t = wide(title)
+        for _ in 0..16 {
+            h = Win.find(0, h, 0, t)
+            if h == 0 { return }
+            let p: u32 = 0
+            let _ = Win.owner(h, mut p)
+            if p == Win.pid() { if h != fg { let _ = Win.raise(h) }; return }
+        }
+    }
+
+    fn nap(ms: u64) { Win.sleep(ms.to_u32()) }
+
+    fn leave() { Win.exit(0) }
+}

@@ -1,0 +1,771 @@
+namespace twm
+
+pub const W: i64 = 180
+pub const H: i64 = 200
+const FLOOR: i64 = 166
+
+pub struct Px { d: Vec<u8>, dark: bool = false, inv: bool = false, ox: i64 = 0, oy: i64 = 0 }
+
+pub fn Px.new() -> Px { Px.sheet(0, false) }
+
+fn Px.sheet(c: u8, dark: bool) -> Px { Px { d: Vec.filled((W * H).to_u64(), c), dark, inv: dark && c == 9 } }
+
+fn Px.from(mut p: Px, x: i64, y: i64) { p.ox = x; p.oy = y }
+
+fn Px.layer(mut p: Px, q: Px, rim: bool) {
+    for y in 0..H {
+        for x in 0..W {
+            let i = (y * W + x).to_u64()
+            let row = W.to_u64()
+            if q.d[i] < 9 { p.d[i] = q.d[i]; continue }
+            if !rim { continue }
+            if (x > 0 && q.d[i - 1] < 9) || (x < W - 1 && q.d[i + 1] < 9) || (y > 0 && q.d[i - row] < 9) || (y < H - 1 && q.d[i + row] < 9) { p.d[i] = if p.dark { 2 } else { 0 } }
+        }
+    }
+}
+
+pub fn Px.dot(mut p: Px, x0: i64, y0: i64, c: u8) {
+    let x = x0 + p.ox
+    let y = y0 + p.oy
+    if x >= 0 && y >= 0 && x < W && y < H { if c < 9 { p.d[(y * W + x).to_u64()] = if p.inv && c < 4 { 3 - c } else { c } } }
+}
+
+pub fn Px.box(mut p: Px, x: i64, y: i64, w: i64, h: i64, c: u8) {
+    for j in y..y + h { for i in x..x + w { p.dot(i, j, c) } }
+}
+
+pub fn Px.frame(mut p: Px, x: i64, y: i64, w: i64, h: i64, c: u8, fill: u8) {
+    p.box(x + 1, y + 1, w - 2, h - 2, fill)
+    p.box(x + 1, y, w - 2, 1, c)
+    p.box(x + 1, y + h - 1, w - 2, 1, c)
+    p.box(x, y + 1, 1, h - 2, c)
+    p.box(x + w - 1, y + 1, 1, h - 2, c)
+}
+
+fn sgn(v: i64) -> i64 { if v > 0 { 1 } else if v < 0 { -1 } else { 0 } }
+
+pub fn Px.line(mut p: Px, x0: i64, y0: i64, x1: i64, y1: i64, c: u8) {
+    let dx = (x1 - x0).abs()
+    let dy = (y1 - y0).abs()
+    let n = std.num.max(std.num.max(dx, dy), 1)
+    for i in 0..=n { p.dot(x0 + ((x1 - x0) * i * 2 + n * sgn(x1 - x0)) / (n * 2), y0 + ((y1 - y0) * i * 2 + n * sgn(y1 - y0)) / (n * 2), c) }
+}
+
+pub fn Px.disc(mut p: Px, cx: i64, cy: i64, r: i64, c: u8, fill: u8) {
+    for y in -r..=r {
+        for x in -r..=r {
+            let q = x * x + y * y
+            if q <= r * r + r { p.dot(cx + x, cy + y, if q > r * r - r { c } else { fill }) }
+        }
+    }
+}
+
+fn tone(b: u8) -> u8 {
+    match b { '#' => 3, '+' => 2, '-' => 1, 'o' => 0, '*' => 4, _ => 9 }
+}
+
+pub fn Px.spr(mut p: Px, s: str, x: i64, y: i64, flip: i64) {
+    let i: i64 = 0
+    let j: i64 = 0
+    for k in 0..s.len() {
+        let b = s.byte(k)
+        if b == '/' { i = 0; j += 1; continue }
+        let c = tone(b)
+        if c < 9 { p.dot(if flip > 0 { x + flip - 1 - i } else { x + i }, y + j, c) }
+        i += 1
+    }
+}
+
+pub fn Px.chunk(mut p: Px, s: str, x: i64, y: i64) {
+    let i: i64 = 0
+    let j: i64 = 0
+    for k in 0..s.len() {
+        let b = s.byte(k)
+        if b == '/' { i = 0; j += 1; continue }
+        let c = tone(b)
+        if c < 9 { p.box(x + i * 2, y + j * 2, 2, 2, c) }
+        i += 1
+    }
+}
+
+fn digit(b: u8) -> u32 { if b >= 'a' { (b - 87).to_u32() } else { (b - '0').to_u32() } }
+
+fn glyph_w(b: u8) -> i64 {
+    if b == ' ' { return 2 }
+    let m: u32 = 0
+    for r in 0..8u64 { m |= digit(FONT.byte((b.to_u64() - 32) * 8 + r)) }
+    let w: i64 = 0
+    while m > 0 { w += 1; m >>= 1 }
+    w
+}
+
+pub fn text_w(s: str) -> i64 {
+    let w: i64 = 0
+    for i in 0..s.len() { w += glyph_w(s.byte(i)) + 1 }
+    if w > 0 { w - 1 } else { 0 }
+}
+
+pub fn Px.text(mut p: Px, s: str, x: i64, y: i64, c: u8) -> i64 {
+    let cx = x
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        for r in 0..8u64 {
+            let m = digit(FONT.byte((b.to_u64() - 32) * 8 + r))
+            for q in 0..5u32 { if (m >> q) & 1 == 1 { p.dot(cx + q.to_i64(), y + r.to_i64(), c) } }
+        }
+        cx += glyph_w(b) + 1
+    }
+    cx
+}
+
+pub fn Px.mid(mut p: Px, s: str, x: i64, y: i64, c: u8) { let _ = p.text(s, x - text_w(s) / 2, y, c) }
+
+pub fn Px.big(mut p: Px, n: u64, x: i64, y: i64) -> i64 {
+    let s = "$n"
+    let cx = x
+    for i in 0..s.len() {
+        p.spr(BIG[(s.byte(i) - '0').to_u64()], cx, y, 0)
+        cx += 8
+    }
+    cx
+}
+
+fn rnd(n: u64) -> u64 {
+    let x = (n % 1048576 + 1) * 2654435761 % 4294967296
+    (x ^ (x >> 13)) * 1597334677 % 4294967296 >> 7
+}
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+fn dusk(m: u64) -> f32 {
+    if m < 300 || m >= 1200 { 1.0 } else if m < 420 { (420 - m).to_f32() / 120.0 } else if m < 1050 { 0.0 } else { (m - 1050).to_f32() / 150.0 }
+}
+
+const GX: i64 = 56
+const GY: i64 = 112
+const WX: i64 = 102
+
+fn window(mut p: Px, a: App) {
+    let d = dusk(a.mins)
+    let (day, eve, far, edge, near, lamp): (u8, u8, u8, u8, u8, u8) = if p.dark { (2, 0, 1, 1, 1, 3) } else { (0, 2, 1, 2, 3, 0) }
+    let line: u8 = if p.dark || d > 0.4 { 3 } else { 2 }
+    let bayer: [f32; 16] = [0.03, 0.53, 0.16, 0.66, 0.78, 0.28, 0.91, 0.41, 0.22, 0.72, 0.09, 0.59, 0.97, 0.47, 0.84, 0.34]
+    for y in 0..36i64 { for x in 0..34i64 {
+        let g = if d > 0.0 && d < 1.0 { d * 1.3 - y.to_f32() * 0.012 } else { d * 2.0 }
+        p.dot(WX + x, 37 + y, if g > bayer[(y % 4 * 4 + x % 4).to_u64()] { eve } else { day })
+    } }
+    let sun = a.mins >= 360 && a.mins < 1140
+    let t = (if sun { a.mins - 360 } else { (a.mins + 300) % 1440 }).to_f32() / if sun { 780.0 } else { 660.0 }
+    let ox = WX + 3 + (t * 28.0).to_i64()
+    let oy = 65 - (std.f32.sin(t * 3.14159) * 21.0).to_i64()
+    if d > 0.75 { for i in 0..16u64 { let r = rnd(i + 40); if (a.now / 700 + i) % 9 != 0 { p.dot(WX + 2 + (r % 30).to_i64(), 39 + (r / 32 % 22).to_i64(), lamp) } } }
+    if sun { p.disc(ox, oy, 4, if d > 0.0 || t < 0.12 { 4 } else { edge }, if d > 0.0 || t < 0.12 { 4 } else if p.dark { 3 } else { 1 }) } else {
+        p.disc(ox, oy, 4, lamp, lamp)
+        p.disc(ox + 2, oy - 1, 3, eve, eve)
+    }
+    if d < 0.8 {
+        for i in 0..2i64 {
+            let x = ((a.now / 900).to_i64() + i * 23) % 46 - 5
+            let y = 45 + i * 8
+            for k in 0..9i64 { for j in 0..2i64 { if x + k > 0 && x + k < 33 && (j == 0 || (k > 1 && k < 7)) { p.dot(WX + x + k, y - j, if p.dark { 3 } else { 1 }) } } }
+        }
+    }
+    for i in 0..32i64 {
+        let b = i / 5
+        let h = 5 + (rnd(b.to_u64() + 3) % 12).to_i64()
+        for y in 0..h {
+            let on = d > 0.35 && i % 5 == 2 && y % 3 == 1 && rnd((i * 9 + y).to_u64() + a.mins / 9) % 5 < 2
+            p.dot(WX + 1 + i, 72 - y, if on { if rnd((i * 5 + y).to_u64()) % 3 == 0 { 4 } else { lamp } } else if d > 0.55 { near } else if y == h - 1 || i % 5 == 0 { edge } else { far })
+        }
+    }
+    p.box(WX + 17, 37, 1, 36, line)
+    p.box(WX, 54, 34, 1, line)
+    p.box(WX, 37, 34, 1, line)
+    p.box(WX, 38, 1, 36, line)
+    p.box(WX + 33, 38, 1, 36, line)
+    p.box(WX - 2, 73, 38, 2, line)
+}
+
+fn shelf(mut p: Px, a: App) {
+    p.box(8, 72, 37, 2, 2)
+    p.box(12, 74, 1, 3, 2)
+    p.box(40, 74, 1, 3, 2)
+    let n = a.s.done
+    let x: i64 = 10
+    let from = if n > 9 { n - 9 } else { 0 }
+    for i in from..n {
+        let r = rnd(i * 7 + 5)
+        let w = 3 + (r % 2).to_i64()
+        let h = 8 + (r / 8 % 5).to_i64()
+        let fall = if i + 1 == n && a.party > a.now { ((a.party - a.now) / 40).to_i64() - 80 } else { 0 }
+        let y = 72 - h - std.num.max(fall, 0)
+        let k = r / 64 % 4
+        p.box(x, y, w, h, 2)
+        if k == 1 { p.box(x + 1, y + 1, w - 2, h - 1, 1) }
+        if k == 2 { p.box(x + 1, y + 2, w - 2, 2, 0) }
+        if k == 0 { p.box(x + 1, y + 1, w - 2, h - 1, 0) }
+        x += w
+    }
+}
+
+fn curtains(mut p: Px, k: u64, x: i64, y: i64, w: i64, h: i64) {
+    if k == 2 {
+        for i in 0..h / 7 { p.box(x + 4, y + 5 + i * 3, w - 8, 1, 2); p.box(x + 5, y + 6 + i * 3, w - 10, 1, 1) }
+        return
+    }
+    if k == 3 {
+        for i in 0..(w - 6) / 6 { for j in 0..4i64 { p.box(x + 4 + i * 6 + j / 2, y + 3 + j, 4 - j / 2 * 2, 1, if i % 2 == 0 { 2 } else { 1 }) } }
+        return
+    }
+    p.box(x, y, w, 1, 2)
+    let tie = h * 22 / 38
+    for j in 0..h {
+        let c: i64 = if k == 0 { w / 6 } else if j < tie { w / 4 - j / 4 } else { 4 + (j - tie) / 6 }
+        p.box(x + 2, y + 1 + j, c, 1, 1)
+        p.box(x + w - 2 - c, y + 1 + j, c, 1, 1)
+        p.dot(x + 2 + c, y + 1 + j, 2)
+        p.dot(x + w - 3 - c, y + 1 + j, 2)
+        if k == 0 { p.dot(x + 4, y + 1 + j, 2); p.dot(x + w - 5, y + 1 + j, 2) }
+        if k == 1 && (j == tie - 1 || j == tie) { p.box(x + 1, y + 1 + j, 6, 1, 2); p.box(x + w - 7, y + 1 + j, 6, 1, 2) }
+    }
+}
+
+fn rug(mut p: Px, k: u64, at: i64, top: i64, w: i64) {
+    for y in 0..5i64 {
+        for x in 0..w {
+            let c: u8 = match k {
+                0 => if y == 0 || y == 4 { 2 } else { 1 }
+                1 => if x / 6 % 2 == 0 { 2 } else { 1 }
+                2 => if (x / 3 + y) % 2 == 0 { 2 } else { 1 }
+                _ => if y == 2 && x % 6 == 3 { 2 } else { 1 }
+            }
+            p.dot(at + x - y, top + y, c)
+        }
+        if y % 2 == 0 { p.box(at - 3 - y, top + y, 3, 1, 2); p.box(at + w - y, top + y, 3, 1, 2) }
+    }
+}
+
+fn pot(mut p: Px, k: u64, x: i64, y: i64) {
+    match k { 0 => p.spr(S_POT1, x, y - 13, 0), 1 => p.spr(S_POT2, x, y - 23, 0), 2 => p.spr(S_POT3, x - 1, y - 28, 0), _ => p.spr(S_POT4, x, y - 18, 0) }
+}
+
+fn lamp(mut p: Px, k: u64, x: i64, y: i64, lit: bool) {
+    p.box(x + 6, y - 40, 1, 39, 2)
+    p.box(x + 2, y - 2, 9, 2, 2)
+    p.spr([S_SHADE1, S_SHADE2, S_SHADE3, S_SHADE4][k], x, y - 46, 0)
+    if lit { for i in 0..5i64 { p.box(x - 2 + i * 4, y - 36 - (i - 2).abs(), 1, 3, 2) } }
+}
+
+fn hang(mut p: Px, k: u64, x: i64, y: i64) {
+    p.box(x - 1, y - 1, 10, 1, 2)
+    p.box(x - 1, y - 4, 1, 8, 2)
+    p.spr([S_HANG1, S_HANG2, S_HANG3, S_HANG4][k], x, y, 0)
+}
+
+fn goods(mut p: Px, a: App) {
+    let t = a.now - std.num.min(a.placed, a.now)
+    for s in 0..6u64 {
+        let .Some(k) = a.s.at(s) else { continue }
+        if (a.fresh >> s) & 1 == 1 { continue }
+        p.from(0, if (a.drop >> s) & 1 == 1 && t < 360 { (t.to_i64() - 360) / 9 } else { 0 })
+        match s {
+            0 => pot(mut p, k, 13, FLOOR)
+            1 => p.spr([S_PIC1, S_PIC2, S_PIC3, S_PIC4][k], 55, 66, 0)
+            2 => rug(mut p, k, 52, FLOOR + 3, 84)
+            3 => lamp(mut p, k, 37, FLOOR, dusk(a.mins) > 0.4)
+            4 => curtains(mut p, k, 130, 47, 42, 38)
+            _ => hang(mut p, k, 109, 50)
+        }
+    }
+    p.from(0, 0)
+}
+
+fn coin(mut p: Px, x: i64, y: i64, c: u8, fill: u8) { p.disc(x, y, 2, c, fill) }
+
+fn shop(mut p: Px, a: App) {
+    sheet(mut p, 12, 46, 156, 106)
+    xbox(mut p, 151, 50, a.hot == .Close)
+    p.mid("shop", 90, 53, 3)
+    p.mid(SPOTS[a.page], 90, 68, 2)
+    for (s, x, up) in [("<", 52i64, false), (">", 125, true)] {
+        let on = a.hot == (Hot.Flip { up })
+        if on { p.frame(x - 3, 67, 9, 9, 3, 3) }
+        let _ = p.text(s, x, 68, if on { 0 } else { 3 })
+    }
+    for k in 0..4u64 {
+        let i = a.page * 4 + k
+        let x = 17 + k.to_i64() * 37
+        match a.page {
+            0 => pot(mut p, k, x + 11, 128)
+            1 => p.spr([S_PIC1, S_PIC2, S_PIC3, S_PIC4][k], x + 8, 98, 0)
+            2 => rug(mut p, k, x + 9, 106, 21)
+            3 => lamp(mut p, k, x + 11, 129, false)
+            4 => { p.frame(x + 6, 92, 23, 28, 1, 0); p.box(x + 17, 92, 1, 28, 1); p.box(x + 6, 104, 23, 1, 1); curtains(mut p, k, x + 2, 89, 31, 29) }
+            _ => hang(mut p, k, x + 11, 98)
+        }
+        let on = a.hot == (Hot.Buy { i })
+        if a.s.owns(i) { btn(mut p, if a.s.has(i) { "remove" } else { "add" }, x, 134, 35, on); continue }
+        let ok = a.s.coins >= PRICE[i]
+        let c: u8 = if !ok { 2 } else if on { 0 } else { 3 }
+        p.frame(x, 134, 35, 13, if ok { 3 } else { 1 }, if ok && on { 3 } else { 0 })
+        let s = "${PRICE[i]}"
+        let l = x + (35 - text_w(s) - 7) / 2
+        coin(mut p, l + 2, 140, c, if ok && !on { 4 } else { 9 })
+        let _ = p.text(s, l + 7, 137, c)
+    }
+}
+
+fn clock(mut p: Px, a: App) {
+    let shake: i64 = if a.ring > a.now { [0i64, 1, 0, -1][(a.now / 40 % 4)] } else { 0 }
+    let x = 72 + shake
+    let y: i64 = 62
+    p.disc(x - 5, y - 9, 2, 3, 2)
+    p.disc(x + 5, y - 9, 2, 3, 2)
+    p.disc(x, y, 9, 3, 0)
+    if a.pomo != .Off {
+        let full = (if a.pomo == .Work { a.s.work } else { a.s.rest }) * 60
+        let part = a.left().to_f32() / full.to_f32()
+        for j in -7..=7i64 {
+            for i in -7..=7i64 {
+                if i * i + j * j > 52 { continue }
+                let t = std.f32.atan2(i.to_f32(), 0.0 - j.to_f32()) / 6.2831855
+                let u = if t < 0.0 { t + 1.0 } else { t }
+                if u < part { p.dot(x + i, y + j, if a.pomo == .Work { 4 } else { 1 }) }
+            }
+        }
+        p.box(x, y, 1, 1, 3)
+        let c = a.left()
+        p.mid("${two(c / 60)}:${two(c % 60)}", 72, 44, 3)
+        p.mid(if a.pomo == .Work { "work" } else { "break" }, 72, 36, 2)
+    } else {
+        for i in 0..4i64 { p.dot(x + [0i64, 7, 0, -7][i.to_u64()], y + [-7i64, 0, 7, 0][i.to_u64()], 2) }
+        let m = (a.mins % 60).to_f32() * 0.10471976
+        let h = (a.mins % 720).to_f32() * 0.008726646
+        p.line(x, y, x + std.f32.round(std.f32.sin(m) * 6.0).to_i64(), y - std.f32.round(std.f32.cos(m) * 6.0).to_i64(), 2)
+        p.line(x, y, x + std.f32.round(std.f32.sin(h) * 4.0).to_i64(), y - std.f32.round(std.f32.cos(h) * 4.0).to_i64(), 3)
+    }
+    if a.ring > a.now {
+        let k = (a.now / 120 % 2).to_i64()
+        p.line(x - 13 - k, y - 9, x - 15 - k, y - 11, 3)
+        p.line(x + 13 + k, y - 9, x + 15 + k, y - 11, 3)
+        p.line(x - 13 - k, y - 4, x - 16 - k, y - 4, 3)
+        p.line(x + 13 + k, y - 4, x + 16 + k, y - 4, 3)
+    }
+}
+
+fn blk(mut p: Px, o: i64, x: i64, y: i64, w: i64, h: i64, c: u8) { p.box(GX + o + x * 2, GY + y * 2, w * 2, h * 2, c) }
+
+fn limb(mut p: Px, o: i64, a: (i64, i64), b: (i64, i64), c: (i64, i64), tone: u8) {
+    for (s, e) in [(a, b), (b, c)] {
+        let n = std.num.max(std.num.max((e.0 - s.0).abs(), (e.1 - s.1).abs()), 1)
+        let was = s.1
+        for i in 0..=n {
+            let x = s.0 + (e.0 - s.0) * i / n
+            let y = s.1 + (e.1 - s.1) * i / n
+            blk(mut p, o, x, was, 1, 1, tone)
+            blk(mut p, o, x, y, 1, 1, tone)
+            was = y
+        }
+    }
+}
+
+fn desk(mut p: Px) {
+    blk(mut p, 0, 16, 18, 15, 1, 3)
+    blk(mut p, 0, 19, 19, 1, 8, 3)
+    blk(mut p, 0, 29, 19, 1, 8, 3)
+}
+
+fn laptop(mut p: Px, a: App) {
+    let line = a.strokes / 14
+    for i in 0..16i64 {
+        let x = GX + 41 + (15 - i) / 5
+        let y = GY + 17 + i
+        let cap: i64 = if i == 0 || i == 15 { 1 } else { 0 }
+        p.box(x + cap, y, 19 - cap * 2, 1, 3)
+        if i < 2 || i > 13 { continue }
+        p.box(x + 2, y, 15, 1, if p.dark { 1 } else { 0 })
+        if i % 3 != 0 { continue }
+        let k = (i / 3 - 1).to_u64()
+        let l = if line < 3 { k } else { line - 3 + k }
+        if l > line { continue }
+        let ind = (rnd(l * 3) % 3).to_i64()
+        let n: i64 = if l == line { (a.strokes % 14).to_i64() * 11 / 14 } else { 5 + (rnd(l) % 7).to_i64() }
+        p.box(x + 3 + ind, y, std.num.max(n - ind, 1), 1, if p.dark { 3 } else { 2 })
+    }
+    p.box(GX + 39, GY + 33, 21, 1, 3)
+    p.box(GX + 37, GY + 34, 24, 1, 0)
+    p.box(GX + 36, GY + 34, 2, 1, 3)
+    p.box(GX + 60, GY + 34, 1, 1, 3)
+    p.box(GX + 35, GY + 35, 26, 1, 3)
+    for i in 0..9i64 { p.dot(GX + 40 + i * 2, GY + 34, 2) }
+}
+
+fn book(mut p: Px, a: App) {
+    let x = GX + 9
+    let y = GY + 28
+    if a.now % 4600 < 260 { p.frame(x + 9, y - 4, 7, 6, 3, 0) }
+    for s in 0..2i64 {
+        let l = x + s * 11
+        p.box(l + s, y, 10, 1, 3)
+        p.box(l, y + 1, 11, 11, 3)
+        p.box(l + 1 + s, y + 1, 8, 1, 0)
+        p.box(l + 1 + s, y + 3, 8, 8, 1)
+        p.box(l + 3 + s, y + 5, 4, 1, 2)
+    }
+    p.box(x + 10, y + 2, 2, 11, 3)
+    p.frame(x - 3, y + 5, 4, 5, 3, 0)
+    p.frame(x + 21, y + 5, 4, 5, 3, 0)
+}
+
+fn head(mut p: Px, a: App, x: i64, y: i64, mood: u64, way: i64) {
+    p.chunk(S_HEAD, x, y)
+    let shut = mood == 1 || mood == 3 || a.now % 4300 < 130
+    let look = a.mx >= 0 && (mood == 0 || mood == 4)
+    let lx: i64 = if !look { way } else if a.mx > x + 24 { 1 } else if a.mx < x + 4 { -1 } else { 0 }
+    let ly: i64 = if !look { 0 } else if a.my > y + 22 { 1 } else if a.my < y { -1 } else { 0 }
+    for i in 0..2i64 {
+        let e = x + 10 + i * 8 + lx * 2
+        if mood == 2 { p.box(e - 2, y + 10, 2, 2, 3); p.box(e, y + 8, 2, 2, 3); p.box(e + 2, y + 10, 2, 2, 3) }
+        else if shut { p.box(e - 1, y + 11, 4, 2, 3) }
+        else if mood == 5 { p.box(e - 1 + (a.now / 520 % 3).to_i64(), y + 12, 2, 4, 3) }
+        else { p.box(e, y + 8 + ly * 2, 2, if mood == 4 { 8 } else { 6 }, 3) }
+    }
+    let m = x + 14 + lx * 2
+    if mood == 1 { p.box(m, y + 15, 2, 2, 3) }
+    if mood == 4 { p.box(m, y + 14, 2, 3, 3) }
+    if mood == 2 { p.box(m - 2, y + 14, 6, if a.now / 130 % 2 == 0 { 4 } else { 2 }, 3) }
+}
+
+fn torso(mut p: Px, o: i64, y: i64) {
+    p.box(GX + o + 10, GY + 28 + y, 16, 14, 3)
+    p.box(GX + o + 12, GY + 28 + y, 12, 12, 0)
+}
+
+fn seated(mut p: Px, a: App) {
+    let nap = a.asleep()
+    let glad = a.party > a.now || a.grin > a.now
+    let bob: i64 = if glad { (a.now / 130 % 2).to_i64() * 2 } else if a.typing() { (a.strokes / 2 % 2).to_i64() } else if a.live == 2 && a.beat > 90 { 1 } else { (a.now / 1600 % 2).to_i64() }
+    let k: i64 = if a.now / (if a.live == 2 { 380 } else { 1900 }) % 2 == 0 { 0 } else { -1 }
+    limb(mut p, 0, (12, 20), (14, 20), (14 + k, 23), 3)
+    blk(mut p, 0, 14 + k, 23, 2, 1, 3)
+    torso(mut p, 0, 0)
+    let mood: u64 = if nap { 1 } else if glad { 2 } else if a.woke > a.now || (a.ring > a.now && a.pomo == .Work) { 4 } else if a.reading() { 5 } else { 0 }
+    head(mut p, a, GX + if nap { 9 } else { 6 }, GY + 10 + bob + if nap { 3 } else { 0 }, mood, if a.typing() { 1 } else { 0 })
+}
+
+fn hands(mut p: Px, a: App) {
+    if a.pal != .Sit { return }
+    if a.party > a.now { limb(mut p, 0, (12, 17), (14, 16), (17, 12 + (a.now / 110 % 2).to_i64()), 3); return }
+    if a.reading() {
+        book(mut p, a)
+        return
+    }
+    let up = if a.strokes > 0 && a.since() < 240 { a.strokes % 2 } else { 2 }
+    for k in 0..2u64 {
+        let x = GX + if k == 0 { 42 } else { 37 }
+        for t in 32..34i64 { p.line(GX + 26, GY + t, x, GY + t - if up == k { 4 } else { 0 }, 3) }
+    }
+}
+
+fn walker(mut p: Px, a: App) {
+    let o = std.f32.round(a.px).to_i64()
+    let s: i64 = if a.pal == .Out { -1 } else { 1 }
+    let go = a.pal != .Sip && a.pal != .Rise
+    let f = if go { a.now / 130 % 4 } else { 1 }
+    let up: i64 = if go && f % 2 == 1 { 2 } else { 0 }
+    let d = [2i64, 0, -2, 0][f] * s
+    let foot: i64 = if s < 0 { -1 } else { 0 }
+    for (x, m, raise) in [(11i64, -1i64, f == 1), (6, 1, f == 3)] {
+        let y: i64 = if raise && go { 25 } else { 26 }
+        limb(mut p, o, (x, 22), (x + d * m / 2, 24), (x + d * m, y), 3)
+        blk(mut p, o, x + d * m + foot, y, 2, 1, 3)
+    }
+    torso(mut p, o, 4 - up)
+    let sip = a.pal == .Sip && a.now / 100 % 52 < 14
+    let mood: u64 = if a.grin > a.now { 2 } else if a.pal == .Rise { 1 } else if sip { 3 } else { 0 }
+    head(mut p, a, GX + o + 6, GY + 14 - up + if sip { 1 } else { 0 }, mood, if go { s } else { 0 })
+}
+
+fn carry(mut p: Px, a: App) {
+    if a.pal == .Sit || a.pal == .Away { return }
+    let o = std.f32.round(a.px).to_i64()
+    let f = a.now / 130 % 4
+    if a.pal == .Rise { limb(mut p, o, (5, 19), (2, 18), (1, 14), 3); limb(mut p, o, (12, 19), (15, 18), (16, 14), 3); return }
+    if a.pal == .In || a.pal == .Sip {
+        let sip = a.pal == .Sip && a.now / 100 % 52 < 14
+        let y: i64 = if sip { 14 } else { 16 }
+        p.chunk(S_MUG, GX + o + 32, GY + y * 2)
+        limb(mut p, o, (12, 19), (14, 19), (15, y + 2), 3)
+        if !sip { for i in 0..2i64 { for k in 0..5i64 { p.dot(GX + o + 34 + i * 3 + ((a.now / 160).to_i64() + i * 3 + k) / 2 % 2, GY + y * 2 - 2 - k, 2) } } }
+        return
+    }
+    let w = [1i64, 0, -1, 0][f] * if a.pal == .Out { -1 } else { 1 }
+    limb(mut p, o, (8, 17), (8 + w, 19), (8 + w * 2, 21), 3)
+}
+
+fn radio(mut p: Px, a: App) {
+    p.box(109, 114, 27, 2, 2)
+    p.box(122, 116, 1, 15, 2)
+    p.box(117, 131, 11, 2, 2)
+    p.spr(S_RADIO, 110, 98, 0)
+    let on = a.s.air > 0
+    let t = std.num.min(a.now - std.num.min(a.tune, a.now), 700).to_i64()
+    let wob: i64 = if on && t < 700 && a.tune > 0 { ((t / 60) % 5) - 2 } else { 0 }
+    if on { p.box(120, 105, 10, 2, 1) }
+    p.box(120 + std.num.clamp(if on { a.s.air.to_i64() * 3 / 2 + wob } else { 0 }, 0, 9), 105, 1, 3, if on { 4 } else { 2 })
+    if !on { return }
+    if a.live == 2 && a.beat > 60 { p.disc(114, 108, if a.beat > 130 { 3 } else { 2 }, 3, 2) }
+    let (name, hz, _) = AIR[a.s.air]
+    let tag = if a.live == 2 || t < 700 { "fm $hz" } else if a.live == 3 { "no signal" } else { "tuning" }
+    if a.live == 2 {
+        for i in 0..2u64 {
+            let q = (a.now / 70 + i * 24) % 48
+            p.spr(if i == 0 { S_NOTE1 } else { S_NOTE2 }, 103 - (q / 12).to_i64() + [0i64, 1, 0, -1][(q / 6 % 4)], 110 - (q / 4).to_i64(), 0)
+        }
+    }
+    let _ = p.text(name, 136 - text_w(name), 88, 3)
+    let _ = p.text(tag, 136 - text_w(tag), 80, 2)
+}
+
+fn hud(mut p: Px, a: App) {
+    let need = goal(a.s.done)
+    let got = need - a.need()
+    let x = p.big(got, 10, 8)
+    let _ = p.text("/ $need words", x + 2, 12, 2)
+    p.box(10, 22, 62, 3, 1)
+    p.box(10, 22, (got * 62 / need).to_i64(), 3, 3)
+    let sum = "${a.s.coins}"
+    let cx = 170 - text_w(sum)
+    let _ = p.text(sum, cx, 24, 3)
+    coin(mut p, cx - 5, 27, 3, 4)
+    if a.party > a.now { let s = "+${pay(a.s.done - 1)}"; let _ = p.text(s, 170 - text_w(s), 36 - (std.num.min(4000 - (a.party - a.now), 240) / 80).to_i64(), 2) }
+    let bag = a.hot == .Shop || a.card == .Shop
+    p.frame(125, 7, 13, 13, 3, if bag { 3 } else { 0 })
+    let c: u8 = if bag { 0 } else { 3 }
+    p.box(128, 9, 7, 1, c)
+    for i in 0..5i64 { p.box(127 + i * 2, 10, 1, 2, c) }
+    p.box(127, 12, 9, 1, c)
+    p.box(128, 13, 1, 4, c)
+    p.box(134, 13, 1, 4, c)
+    p.box(128, 17, 7, 1, c)
+    p.box(130, 14, 3, 3, c)
+    if a.treat() && !bag { p.box(135, 6, 4, 4, 0); p.box(136, 6, 3, 3, 4) }
+    let on = a.hot == .Menu || a.card == .Menu
+    p.frame(141, 7, 13, 13, 3, if on { 3 } else { 0 })
+    for i in 0..3i64 { p.box(144, 10 + i * 3, 7, 1, if on { 0 } else { 3 }) }
+    xbox(mut p, 157, 7, a.hot == .Shut || a.card == .Bye)
+}
+
+fn row(mut p: Px, a: App, i: u64, y: i64, name: str, val: str, bar: i64) {
+    let _ = p.text(name, 17, y, 2)
+    for (s, x, up) in [("<", 17i64, false), (">", 125, true)] {
+        let on = a.hot == (Hot.Row { i, up })
+        if on { p.frame(x - 3, y + 8, 9, 9, 3, 3) }
+        let _ = p.text(s, x, y + 9, if on { 0 } else { 3 })
+    }
+    if bar < 0 { p.mid(val, 72, y + 9, 3); return }
+    let _ = p.text(val, 128 - text_w(val), y, 2)
+    for k in 0..10i64 { p.box(27 + k * 9, y + if k < bar { 10 } else { 12 }, 8, if k < bar { 5 } else { 1 }, if k < bar { 3 } else { 2 }) }
+}
+
+fn btn(mut p: Px, s: str, x: i64, y: i64, w: i64, on: bool) {
+    p.frame(x, y, w, 13, 3, if on { 3 } else { 0 })
+    p.mid(s, x + w / 2, y + 3, if on { 0 } else { 3 })
+}
+
+fn xbox(mut p: Px, x: i64, y: i64, on: bool) {
+    p.frame(x, y, 13, 13, 3, if on { 3 } else { 0 })
+    p.line(x + 4, y + 4, x + 8, y + 8, if on { 0 } else { 3 })
+    p.line(x + 8, y + 4, x + 4, y + 8, if on { 0 } else { 3 })
+}
+
+fn sheet(mut p: Px, x: i64, y: i64, w: i64, h: i64) {
+    p.box(x + 2, y + h, w - 2, 2, 1)
+    p.box(x + w, y + 2, 2, h, 1)
+    p.frame(x, y, w, h, 3, 0)
+}
+
+fn bye(mut p: Px, a: App) {
+    sheet(mut p, 26, 56, 92, 46)
+    p.mid("are you sure?", 72, 66, 3)
+    btn(mut p, "yes", 34, 82, 36, a.hot == .Yes)
+    btn(mut p, "no", 74, 82, 36, a.hot == .No)
+}
+
+fn scene(mut p: Px, a: App) {
+    blk(mut p, 0, 4, 21, 9, 1, 2)
+    blk(mut p, 0, 5, 22, 1, 5, 2)
+    blk(mut p, 0, 11, 22, 1, 5, 2)
+    let q = Px.sheet(9, p.dark)
+    if a.pal == .Sit { seated(mut q, a) } else if a.pal != .Away { walker(mut q, a) }
+    p.layer(q, true)
+    if a.asleep() {
+        for i in 0..3u64 {
+            let t = (a.now / 90 + i * 14) % 42
+            let _ = p.text("z", GX + 32 + (t / 6).to_i64(), GY + 6 - (t / 2).to_i64(), if t > 30 { 2 } else { 3 })
+        }
+    }
+    q = Px.sheet(9, p.dark)
+    carry(mut q, a)
+    p.layer(q, p.dark)
+    desk(mut p)
+    laptop(mut p, a)
+    q = Px.sheet(9, p.dark)
+    hands(mut q, a)
+    p.layer(q, p.dark || a.reading())
+}
+
+fn hello(mut p: Px, a: App) {
+    xbox(mut p, 157, 7, a.hot == .Shut || a.card == .Bye)
+    p.from(18, 20)
+    p.mid("name your companion", 72, 27, 3)
+    let q = Px.sheet(0, p.dark)
+    scene(mut q, a)
+    q.box(GX - 8, FLOOR, 80, 1, 3)
+    for y in 0..54i64 { for x in 0..80i64 { p.dot(32 + x, 40 + y, q.d[((GY + 1 + y) * W + GX - 8 + x).to_u64()]) } }
+    p.frame(17, 104, 110, 15, 3, 0)
+    let e = p.text(a.s.name, 23, 109, 3)
+    if a.s.name.is_empty() { let _ = p.text("type a name", 28, 109, 2) }
+    if a.now / 400 % 2 == 0 && a.s.name.len() < 8 { p.box(e, 108, 1, 7, 4) }
+    btn(mut p, "dice", 17, 125, 38, a.hot == .Dice)
+    btn(mut p, "start", 61, 125, 66, a.hot == .Ok)
+}
+
+fn cards(mut p: Px, a: App) {
+    p.from(18, 20)
+    match a.card {
+        .None => {}
+        .Bye => bye(mut p, a)
+        .Shop => { p.from(0, 0); shop(mut p, a) }
+        .Menu => {
+            sheet(mut p, 8, 20, 128, 136)
+            xbox(mut p, 119, 24, a.hot == .Close)
+            p.mid("settings", 72, 27, 3)
+            row(mut p, a, 0, 41, "typing sound", a.s.sound, -1)
+            row(mut p, a, 1, 61, "typing volume", "${a.s.kvol * 10}%", a.s.kvol.to_i64())
+            row(mut p, a, 2, 81, "radio volume", "${a.s.avol * 10}%", a.s.avol.to_i64())
+            row(mut p, a, 3, 101, "theme", INKS[a.s.ink], -1)
+            row(mut p, a, 4, 121, "window size", SIZES[a.s.size - 1], -1)
+            btn(mut p, "change name", 17, 140, 110, a.hot == .Who)
+        }
+        .Clock => {
+            sheet(mut p, 8, 40, 128, 84)
+            xbox(mut p, 119, 44, a.hot == .Close)
+            p.mid("pomodoro", 72, 47, 3)
+            row(mut p, a, 0, 61, "work", "${a.s.work} min", -1)
+            row(mut p, a, 1, 81, "break", "${a.s.rest} min", -1)
+            if a.pomo == .Off { btn(mut p, "start", 17, 105, 110, a.hot == .Go) } else {
+                btn(mut p, "stop", 17, 105, 53, a.hot == .Go)
+                btn(mut p, "skip", 74, 105, 53, a.hot == .Skip)
+            }
+        }
+    }
+}
+
+fn within(x: i64, y: i64, l: i64, t: i64, w: i64, h: i64) -> bool { x >= l && y >= t && x < l + w && y < t + h }
+
+fn rows(x: i64, y: i64, t: i64, gap: i64, n: u64, bars: bool) -> Hot {
+    for i in 0..n {
+        if !within(x, y, 10, t + i.to_i64() * gap + 6, 124, 13) { continue }
+        if bars && (i == 1 || i == 2) && x > 26 && x < 117 { return .Level { i, v: ((x - 27) / 9 + 1).to_u64() } }
+        return .Row { i, up: x >= 72 }
+    }
+    .Room
+}
+
+pub fn App.hit(a: App, x0: i64, y0: i64) -> Hot {
+    if within(x0, y0, 156, 5, 16, 16) { return .Shut }
+    let x = x0 - 18
+    let y = y0 - 20
+    if a.card == .Bye {
+        if within(x, y, 34, 82, 36, 13) { return .Yes }
+        if within(x, y, 74, 82, 36, 13) { return .No }
+        return .Room
+    }
+    if a.naming {
+        if within(x, y, 17, 125, 38, 13) { return .Dice }
+        if within(x, y, 61, 125, 66, 13) { return .Ok }
+        return .Room
+    }
+    if within(x0, y0, 139, 5, 16, 16) { return .Menu }
+    if within(x0, y0, 123, 5, 16, 16) || within(x0, y0, 158 - text_w("${a.s.coins}"), 21, 22, 12) { return .Shop }
+    match a.card {
+        .Menu => {
+            if within(x, y, 119, 24, 13, 13) { return .Close }
+            if within(x, y, 17, 140, 110, 13) { return .Who }
+            return rows(x, y, 41, 20, 5, true)
+        }
+        .Clock => {
+            if within(x, y, 119, 44, 13, 13) { return .Close }
+            if within(x, y, 17, 105, 110, 13) { return if a.pomo == .Off || x < 72 { .Go } else { .Skip } }
+            return rows(x, y, 61, 20, 2, false)
+        }
+        .Shop => {
+            if within(x0, y0, 151, 50, 13, 13) { return .Close }
+            if within(x0, y0, 47, 64, 86, 15) { return .Flip { up: x0 >= 90 } }
+            if !within(x0, y0, 17, 80, 148, 67) || (x0 - 17) % 37 > 34 { return .Room }
+            let i = a.page * 4 + ((x0 - 17) / 37).to_u64()
+            return if y0 >= 134 { .Buy { i } } else { .Look { i } }
+        }
+        _ => {}
+    }
+    if within(x0, y0, 8, 60, 42, 32) { return .Shelf }
+    if within(x0, y0, 8, 6, 113, 21) { return .Bar }
+    if within(x0, y0, 76, 47, 28, 40) { return .Clock }
+    if within(x0, y0, 124, 112, 48, 38) { return .Radio }
+    if within(x0, y0, GX + 36, GY + 15, 27, 23) { return .Keys }
+    if a.pal != .Away && within(x0, y0, GX + 5 + a.px.to_i64(), GY + 9, 29, 46) { return .Pal }
+    .Room
+}
+
+fn hint(a: App) -> str {
+    let me = a.s.name.clone()
+    if a.party > a.now { return "$me earned ${pay(a.s.done - 1)} coins!" }
+    if a.ring > a.now { return if a.pomo == .Rest { "time for a ${a.s.rest} minute break" } else { "back to work, $me" } }
+    if a.vol > a.now { return if a.hot == .Radio { "radio volume ${a.s.avol * 10}%" } else { "typing volume ${a.s.kvol * 10}%" } }
+    match a.hot {
+        .Radio => if a.s.air == 0 { "radio: click to turn on" } else { "next station  (right click: off)" }
+        .Clock => if a.pomo == .Off { "pomodoro" } else { "pomodoro: stop or skip" }
+        .Keys => "typing sound: ${a.s.sound}"
+        .Pal => if a.asleep() { "$me is napping" } else if a.reading() { "$me is reading" } else if a.pomo == .Rest { "$me is on a break" } else { me }
+        .Menu => "settings"
+        .Shelf => if a.s.done == 1 { "1 book, ${a.words()} words" } else { "${a.s.done} books, ${a.words()} words" }
+        .Bar => "${a.need()} more ${if a.need() == 1 { "word" } else { "words" }} for ${pay(a.s.done)} coins"
+        .Shop => "shop: ${a.s.coins} coins"
+        .Look { i } => GOODS[i]
+        .Buy { i } => if a.s.owns(i) || a.s.coins >= PRICE[i] { GOODS[i] } else { "${GOODS[i]}: ${PRICE[i] - a.s.coins} more coins" }
+        .Shut => "close"
+        _ => ""
+    }
+}
+
+pub fn paint(mut p: Px, a: App) {
+    p.dark = DARK[a.s.ink]
+    p.from(0, 0)
+    p.box(0, 0, W, H, 0)
+    if a.naming { hello(mut p, a); cards(mut p, a); return }
+    p.from(32, 13)
+    window(mut p, a)
+    p.from(2, 13)
+    shelf(mut p, a)
+    p.from(18, 13)
+    clock(mut p, a)
+    p.from(0, 0)
+    p.box(0, FLOOR + 2, W, 1, 1)
+    goods(mut p, a)
+    scene(mut p, a)
+    p.box(0, FLOOR, W, 1, 3)
+    p.from(34, 33)
+    radio(mut p, a)
+    p.from(0, 0)
+    hud(mut p, a)
+    p.mid(hint(a), 90, 178, 2)
+    if a.party > a.now {
+        let t = 4000 - (a.party - a.now)
+        for i in 0..44u64 {
+            let r = rnd(i + a.s.done * 50)
+            p.box((r % 180).to_i64(), (t / 15 + r / 200 % 60).to_i64() - 60 + (r / 900 % 40).to_i64(), 2, 1 + (r % 2).to_i64(), 2 + (r % 3).to_u8())
+        }
+    }
+    cards(mut p, a)
+}

@@ -1,0 +1,338 @@
+namespace twm
+
+fn app() -> App { App.start(Save { name: "momo", work: 25, rest: 5 }) }
+
+fn run(mut a: App, ms: u64) { for _ in 0..ms / 50 { let t = a.now + 50; a.tick(t, 600, 1) } }
+
+test "words are guessed from key releases only" {
+    let a = app()
+    a.tap(500, 0)
+    assert a.words() == 0
+    a.tap(0, 60)
+    assert a.words() == 10
+}
+
+test "every finished book pays coins" {
+    let a = app()
+    a.tap(0, 49 * 6)
+    assert a.s.done == 0 && a.s.coins == 0
+    a.tap(0, 6)
+    assert a.s.done == 1 && a.s.base == 50 && a.s.coins == 5
+    a.tap(0, 600 * 6)
+    assert a.s.done == 4 && a.s.base == 650 && a.s.coins == 65
+    assert goal(5000) == 500 && pay(5000) == 50
+}
+
+test "older saves get paid for books they already wrote" {
+    let s = Save.fit(std.json.decode<Save>("{\"name\":\"pip\",\"taps\":749,\"done\":1,\"base\":50}")?)
+    assert s.coins == 5 && s.paid == 1
+    let t = Save.fit(move s)
+    assert t.coins == 5
+}
+
+test "things can be bought, removed and put back for free" {
+    let a = app()
+    a.act(.Shop, false)
+    a.act(.Buy { i: 0 }, false)
+    assert a.s.own == 0 && a.s.room == 0
+    a.s.coins = 130
+    a.act(.Buy { i: 0 }, false)
+    assert a.s.coins == 125 && a.s.has(0) && a.s.owns(0)
+    a.act(.Buy { i: 1 }, false)
+    assert a.s.coins == 5 && a.s.has(1) && !a.s.has(0) && a.s.owns(0)
+    a.act(.Buy { i: 0 }, false)
+    assert a.s.coins == 5 && a.s.has(0)
+    a.act(.Buy { i: 0 }, false)
+    assert a.s.coins == 5 && a.s.at(0) == .None && a.s.owns(0) && a.fresh == 0
+    a.act(.Buy { i: 0 }, false)
+    a.act(.Close, false)
+    run(mut a, 50)
+    assert a.drop == 1 && a.fresh == 0 && a.grin > a.now && a.s.coins == 5
+}
+
+test "all six spots hold their own thing" {
+    let a = app()
+    a.s.coins = 100000
+    for i in 0..24u64 { a.act(.Buy { i }, false) }
+    assert a.s.own == 0xffffff && a.s.coins + 8505 == 100000 && !a.treat()
+    for s in 0..6u64 { assert a.s.at(s) == .Some(3) }
+    a.act(.Buy { i: 11 }, false)
+    for s in 0..6u64 { assert a.s.at(s) == if s == 2 { .None } else { .Some(3) } }
+}
+
+test "shop text fits" {
+    for s in GOODS { assert text_w("$s: 1000 more coins") < 176 }
+    for v in PRICE { assert text_w("$v") + 7 < 33 }
+    assert text_w("remove") < 33
+}
+
+test "a pomodoro rings, sends them out, brings coffee back and resumes" {
+    let a = app()
+    a.act(.Go, false)
+    assert a.pomo == .Work && a.pal == .Sit
+    run(mut a, 25 * 60000)
+    assert a.pomo == .Rest && a.s.toms == 1 && a.ring > a.now
+    run(mut a, 8000)
+    assert a.pal == .Away
+    run(mut a, 65000)
+    assert a.pal == .Sip
+    run(mut a, 5 * 60000)
+    assert a.pomo == .Work && a.pal == .Sit && a.px == 0.0
+}
+
+test "stopping during a break always brings them back to the desk" {
+    for at in [500u64, 1500, 3000, 9000, 40000, 70000] {
+        let a = app()
+        a.act(.Go, false)
+        a.act(.Skip, false)
+        run(mut a, at)
+        a.act(.Go, false)
+        run(mut a, 20000)
+        assert a.pal == .Sit && a.px == 0.0
+    }
+}
+
+test "the radio steps through every station and off" {
+    let a = app()
+    a.act(.Radio, false)
+    assert a.s.air == 1
+    for i in 2..7u64 { a.act(.Radio, false); assert a.s.air == i }
+    a.act(.Radio, false)
+    assert a.s.air == 1
+    a.act(.Radio, true)
+    assert a.s.air == 0
+    a.act(.Radio, true)
+    assert a.s.air == 1
+}
+
+test "first launch asks for a name and needs one" {
+    let a = App.start(Save {})
+    assert a.naming
+    a.act(.Ok, false)
+    assert a.naming
+    for i in 0..12u64 { a.act(.Letter { c: "pipsqueakxyz".byte(i) }, false) }
+    assert a.s.name == "pipsquea"
+    a.act(.Del, false)
+    a.act(.Ok, false)
+    assert !a.naming && a.s.name == "pipsque"
+}
+
+test "dice always gives a new name and never runs out" {
+    let a = App.start(Save {})
+    for _ in 0..500u64 {
+        a.now += 37
+        let was = a.s.name.clone()
+        a.act(.Dice, false)
+        assert a.s.name != was && !a.s.name.is_empty()
+        a.act(.Pal, false)
+    }
+}
+
+test "typed names keep only letters the font can draw" {
+    assert pack("Mo") == 0x6d6f && pack("é! ?") == 0 && pack("a-1") == 0x612d31
+}
+
+test "every control on screen can be hit" {
+    let a = app()
+    a.naming = true
+    assert a.hit(48, 151) == .Dice && a.hit(108, 151) == .Ok && a.hit(163, 13) == .Shut
+    a.naming = false
+    a.card = .Menu
+    for i in 0..5u64 {
+        assert a.hit(36, 73 + i.to_i64() * 20) == .Row { i, up: false }
+        assert a.hit(144, 73 + i.to_i64() * 20) == .Row { i, up: true }
+    }
+    for v in 1..11u64 { assert a.hit(40 + v.to_i64() * 9, 93) == .Level { i: 1, v } && a.hit(40 + v.to_i64() * 9, 113) == .Level { i: 2, v } }
+    assert a.hit(88, 166) == .Who && a.hit(143, 50) == .Close
+    a.card = .Clock
+    assert a.hit(118, 131) == .Go && a.hit(38, 92) == .Row { i: 0, up: false } && a.hit(138, 112) == .Row { i: 1, up: true } && a.hit(143, 70) == .Close
+    a.pomo = .Work
+    assert a.hit(58, 131) == .Go && a.hit(118, 131) == .Skip
+    a.pomo = .Off
+    a.card = .Shop
+    a.page = 2
+    for i in 0..4u64 { assert a.hit(34 + i.to_i64() * 37, 140) == .Buy { i: 8 + i } && a.hit(34 + i.to_i64() * 37, 100) == .Look { i: 8 + i } }
+    assert a.hit(53, 71) == .Flip { up: false } && a.hit(126, 71) == .Flip { up: true } && a.hit(157, 56) == .Close
+    a.card = .None
+    assert a.hit(131, 13) == .Shop && a.hit(165, 27) == .Shop
+    assert a.hit(147, 13) == .Menu && a.hit(163, 13) == .Shut && a.hit(90, 75) == .Clock && a.hit(155, 140) == .Radio && a.hit(105, 135) == .Keys && a.hit(76, 135) == .Pal && a.hit(18, 155) == .Room
+}
+
+test "radio text never reaches the laptop" {
+    for s in AIR { assert 170 - text_w(s.0) > 122 && 170 - text_w("fm ${s.1}") > 122 }
+    assert 170 - text_w("no signal") > 122 && 170 - text_w("tuning") > 122
+}
+
+test "closing asks first" {
+    let a = app()
+    a.act(.Shut, false)
+    assert a.card == .Bye && !a.quit
+    a.act(a.hit(108, 108), false)
+    assert a.card == .None && !a.quit
+    a.act(.Shut, false)
+    a.act(a.hit(68, 108), false)
+    assert a.quit
+}
+
+test "a click makes them laugh or wakes them up" {
+    let a = app()
+    run(mut a, 5000)
+    a.act(.Pal, false)
+    assert a.grin > a.now && !a.asleep()
+    run(mut a, IDLE - 6000)
+    assert !a.asleep()
+    run(mut a, 2000)
+    assert a.asleep()
+    a.act(.Pal, false)
+    assert !a.asleep() && a.woke > a.now && a.grin < a.now
+    run(mut a, IDLE - 2000)
+    assert !a.asleep()
+    a.tap(1, 1)
+    run(mut a, IDLE - 1000)
+    assert !a.asleep()
+    run(mut a, 2000)
+    assert a.asleep()
+}
+
+test "nobody naps on work time, they read" {
+    let a = app()
+    run(mut a, IDLE * 2)
+    assert a.asleep()
+    a.act(.Go, false)
+    run(mut a, IDLE - 2000)
+    assert !a.asleep() && !a.reading()
+    run(mut a, 2000)
+    assert !a.asleep() && a.reading()
+    a.tap(1, 1)
+    assert !a.reading() && a.typing()
+    run(mut a, IDLE - 1000)
+    assert !a.reading()
+    run(mut a, 2000)
+    assert a.reading()
+    a.act(.Go, false)
+    assert !a.reading() && !a.asleep() && !a.typing()
+}
+
+test "napping draws above the head and leaves the clock alone" {
+    for s in 0..40u64 {
+        let t = 200000 + s * 90
+        let (p, q) = (Px.new(), Px.new())
+        paint(mut p, App { s: Save { name: "momo" }, now: t, key_t: t - IDLE - 1000, mins: 600 })
+        paint(mut q, App { s: Save { name: "momo" }, now: t, key_t: t - 5000, mins: 600 })
+        let n: u64 = 0
+        for y in 0..122i64 { for x in 0..W {
+            let i = (y * W + x).to_u64()
+            if p.d[i] == q.d[i] { continue }
+            assert y > 90 && x > 80 && x < 104
+            n += 1
+        } }
+        assert n > 0
+    }
+}
+
+test "the bar counts down to the next coins" {
+    let a = app()
+    assert a.need() == 50 && a.hit(40, 13) == .Bar
+    a.tap(0, 49 * 6)
+    a.hot = .Bar
+    assert a.need() == 1 && hint(a) == "1 more word for 5 coins"
+    a.tap(0, 6)
+    assert a.need() == 100 && hint(a) == "momo earned 5 coins!"
+}
+
+test "saves survive a round trip and old or odd files" {
+    let s = Save { name: "wren", taps: 987654, x: -1200, air: 4 }
+    let b = std.json.decode<Save>(std.json.encode(s))?
+    assert b.name == "wren" && b.taps == 987654 && b.x == -1200 && b.air == 4
+    let c = std.json.decode<Save>("{\"name\":\"pip\",\"taps\":60}")?
+    assert c.name == "pip" && c.taps == 60 && c.work == 25
+}
+
+test "a strange save file can never break the app" {
+    let s = Save.fit(Save { name: "MÖMO", sound: "nope", kvol: 500, air: 70, last: 0, avol: 11, ink: 1234, size: 0, work: 0, rest: 999, taps: 18446744073709551615, base: 18446744073709551615, done: 18446744073709551615, paid: 18446744073709551615, coins: 18446744073709551615, own: 18446744073709551615, room: 18446744073709551615 })
+    assert s.name.is_empty() && s.sound == "everglide crystal purple" && s.size == 1 && s.work == 5 && s.rest == 30 && s.last == 1
+    let a = App.start(move s)
+    assert a.naming
+    let p = Px.new()
+    paint(mut p, a)
+    a.naming = false
+    a.tick(1000, 600, 1)
+    a.tap(3, 3)
+    paint(mut p, a)
+}
+
+test "every screen paints at every hour in every ink" {
+    let p = Px.new()
+    for ink in 0..INKS.len() {
+        for h in 0..24u64 {
+            let a = app()
+            a.s.ink = ink
+            a.s.done = h * 5 + ink
+            a.s.coins = h * 60
+            a.s.own = 0xffffff >> h
+            for s in 0..6u64 { a.s.put(s, (h + s) % 5) }
+            a.page = h / 5
+            a.drop = h
+            a.placed = 1 + h * 91000
+            a.s.air = h % 7
+            a.live = h % 4
+            a.beat = h * 10
+            a.pal = [Pal.Sit, Pal.Rise, Pal.Out, Pal.Away, Pal.In, Pal.Sip, Pal.Back][(h % 7)]
+            a.px = 0.0 - h.to_f32()
+            a.strokes = h * 77
+            a.card = [Card.None, Card.Shop, Card.Menu, Card.Clock, Card.Bye][(h % 5)]
+            a.naming = h % 6 == 5
+            a.tick(h * 91234, h * 60 + 7, 1)
+            paint(mut p, a)
+            for c in p.d { assert c < 5 }
+        }
+    }
+}
+
+test "only the kind of key survives, never the key" {
+    for vk in 0x30..0x5bu32 { assert kind(vk) == 0 }
+    for vk in 0x60..0x70u32 { assert kind(vk) == 0 }
+    for vk in 0xba..0xe0u32 { assert kind(vk) == 0 }
+    assert kind(0x20) == 1 && kind(0x0d) == 2 && kind(0x08) == 3 && kind(0xa0) == 4 && kind(0x09) == 4
+    for vk in 0..256u32 { assert kind(vk) >= 0 && kind(vk) < 5 }
+}
+
+test "volume can be set by clicking the bar" {
+    let a = app()
+    a.card = .Menu
+    a.act(a.hit(40 + 3 * 9, 93), false)
+    a.act(a.hit(40 + 8 * 9, 113), false)
+    assert a.s.kvol == 3 && a.s.avol == 8
+}
+
+test "every sound pack loads and every kind of key is heard in it" {
+    provide { Blob } {
+        let m = Mixer.new()
+        let bus = Bus.new()
+        let pcm: std.sync.Channel<Pcm> = std.sync.Channel.new(1)
+        let out: Vec<f32> = []
+        for c in m.cues { assert c.len() > 1000 }
+        for p in 1..PACKS.len() {
+            m.load(p)
+            assert !m.bank.is_empty()
+            for c in m.bank {
+                let pk: f32 = 0.0
+                for x in c.d { assert std.f32.is_finite(x); pk = std.f32.max(pk, x.abs()) }
+                assert pk > 0.02 && pk <= 1.0
+            }
+            for k in 0..5u64 {
+                m.key(k, 10, 0.0)
+                let pk: f32 = 0.0
+                for _ in 0..60u64 { m.render(mut out, 480, bus, pcm); for x in out { pk = std.f32.max(pk, x.abs()) } }
+                assert pk > 0.05 && pk < 1.2
+                m.key(k + 8, 10, 0.0)
+                for _ in 0..60u64 { m.render(mut out, 480, bus, pcm) }
+            }
+        }
+        m.load(0)
+        m.key(0, 10, 0.0)
+        m.render(mut out, 480, bus, pcm)
+        for x in out { assert x == 0.0 }
+        std.sync.Channel.release(move pcm)
+    }
+}

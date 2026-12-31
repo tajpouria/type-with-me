@@ -1,0 +1,92 @@
+namespace twm
+
+@repr(C) @derive(Copy) pub struct MFmt { rate: f64 = 48000.0, id: u32 = 0x6c70636d, flags: u32 = 9, packet: u32 = 8, frames: u32 = 1, frame: u32 = 8, ch: u32 = 2, bits: u32 = 32, pad: u32 = 0 }
+
+@target(os: "macos")
+pub shareable extern service Mac {
+    fn queue(f: MFmt, cb: std.ffi.CFn<fn(u64, u64, u64) -> ()>, user: u64, runloop: u64, mode: u64, flags: u32, mut q: u64) -> i32 = "AudioQueueNewOutput"
+    @c_symbol("twm_spent") fn spent() -> std.ffi.CFn<fn(u64, u64, u64) -> ()>
+    fn alloc(q: u64, n: u32, mut b: u64) -> i32 = "AudioQueueAllocateBuffer"
+    fn give(q: u64, b: u64, n: u32, d: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn start(q: u64, at: u64) -> i32 = "AudioQueueStart"
+    fn gate(n: i64) -> u64 = "dispatch_semaphore_create"
+    fn signal(s: u64) -> i64 = "dispatch_semaphore_signal"
+    fn hold(s: u64, until: u64) -> i64 = "dispatch_semaphore_wait"
+    fn after(from: u64, ns: i64) -> u64 = "dispatch_time"
+    fn presses(state: i32, kind: u32) -> u32 = "CGEventSourceCounterForEventType"
+    fn radio(@ptr url: [u8]) = "twm_tune"
+    fn live(volume: f32) -> i32 = "twm_live"
+    fn put(dst: u64, @ptr src: [f32], n: u64) -> u64 = "memmove"
+}
+
+@c_fn("twm_spent")
+@target(os: "macos")
+pub fn on_spent(user: u64, _q: u64, _b: u64) needs { Mac } { let _ = Mac.signal(user) }
+
+pub layer Os.Mac: Os needs { Mac, std.Unsafe, std.sys.Clock, std.os.Libc } {
+    fn open(mut o: Out) {
+        o.dn = Mac.presses(0, 10)
+        o.up = Mac.presses(0, 11)
+        o.ev = Mac.gate(0)
+        let q: u64 = 0
+        if Mac.queue(MFmt {}, Mac.spent(), o.ev, 0, 0, 0, mut q) != 0 { return }
+        for i in 0..4u64 {
+            let b: u64 = 0
+            if Mac.alloc(q, 3840, mut b) != 0 { return }
+            o.bufs[i] = b
+            let _ = Mac.signal(o.ev)
+        }
+        o.ac = q
+    }
+
+    fn wait(mut o: Out, mut taps: Vec<u8>) -> u64 {
+        let free = Mac.hold(o.ev, Mac.after(0, if o.ac == 0 { 10000000 } else { 100000000 })) == 0
+        let dn = Mac.presses(0, 10)
+        let up = Mac.presses(0, 11)
+        for _ in 0..std.num.min(up - std.num.min(o.up, up), 8) { taps.push(8); o.run = 0 }
+        for _ in 0..std.num.min(dn - std.num.min(o.dn, dn), 8) { o.run += 1; if o.run < 3 { taps.push(0) } }
+        o.dn = dn
+        o.up = up
+        if free || o.ac == 0 { 480 } else { 0 }
+    }
+
+    fn play(mut o: Out, pcm: Vec<f32>, n: u64) {
+        if o.ac == 0 { return }
+        let b = o.bufs[o.size % 4]
+        let _ = Mac.put(std.ffi.Ptr.from_raw<u64>(b + 8).read(), pcm, n * 8)
+        std.ffi.MutPtr.from_raw<u32>(b + 16).write((n * 8).to_u32())
+        let _ = Mac.give(o.ac, b, 0, 0)
+        o.size += 1
+        if o.size == 3 { let _ = Mac.start(o.ac, 0) }
+    }
+
+    fn tune(url: str) -> Deck {
+        let u = std.bytes.of_str(url)
+        u.push(0)
+        Mac.radio(u)
+        Deck { rd: 1 }
+    }
+
+    fn read(_d: Deck, vol: u64, mut pcm: Vec<f32>) -> bool {
+        pcm.clear()
+        let v = vol.to_f32() / 10.0
+        let on = Mac.live(v * v * 0.6)
+        std.sys.Clock.sleep(std.time.millis(50))
+        if on > 0 { pcm = Vec.filled(4800, 0.0) }
+        on >= 0
+    }
+
+    fn stop(_d: Deck) { Mac.radio([0]) }
+
+    fn time() -> (u64, i64) {
+        let t = std.sys.Clock.wall()
+        let d = std.time.at_offset(t, std.sys.Clock.zone_offset(t) ?? 0)
+        (d.time.hour.to_u64() * 60 + d.time.minute.to_u64(), std.time.days_from_civil(d.date))
+    }
+
+    fn front(_title: str, _force: bool) {}
+
+    fn nap(ms: u64) { std.sys.Clock.sleep(std.time.millis(ms.to_i64())) }
+
+    fn leave() { std.os.exit(0) }
+}

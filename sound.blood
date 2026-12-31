@@ -1,0 +1,345 @@
+namespace twm
+
+pub struct Bus {
+    pub dn: Atomic<u64>
+    pub up: Atomic<u64>
+    pub keys: Atomic<u64>
+    pub kvol: Atomic<u64>
+    pub air: Atomic<u64>
+    pub gen: Atomic<u64>
+    pub avol: Atomic<u64>
+    pub live: Atomic<u64>
+    pub beat: Atomic<u64>
+    pub stop: Atomic<u64>
+}
+
+pub struct Pcm { pub gen: u64, pub d: Vec<f32> }
+
+fn zero() -> Atomic<u64> { Atomic.new(0) }
+
+pub fn Bus.new() -> Bus { Bus { dn: zero(), up: zero(), keys: zero(), kvol: zero(), air: zero(), gen: zero(), avol: zero(), live: zero(), beat: zero(), stop: zero() } }
+
+pub fn get(a: Atomic<u64>) -> u64 { a.load(.Relaxed) }
+pub fn set(a: Atomic<u64>, v: u64) { a.store(v, .Relaxed) }
+
+fn chip(mut t: audio.sfx.Track, at_ms: f64, ms: f64, hz: f64, g: f32) {
+    let from = (at_ms * 48.0).to_u64()
+    let n = (ms * 48.0).to_u64()
+    for i in 0..n {
+        if from + i >= t.frames() { return }
+        let ph = std.f64.fract(i.to_f64() * hz / 48000.0)
+        let e = (1.0 - i.to_f32() / n.to_f32()) * std.f32.min(i.to_f32() / 40.0, 1.0)
+        let s = (if ph < 0.25 { 0.75f32 } else { -0.25f32 }) * e * g
+        t.samples[(from + i) * 2] += s
+        t.samples[(from + i) * 2 + 1] += s
+    }
+}
+
+fn trim(move t: audio.sfx.Track, peak: f32) -> Vec<f32> {
+    let n = t.frames()
+    let d: Vec<f32> = []
+    let m: f32 = 0.0001
+    for i in 0..n { d.push(t.samples[i * 2]); m = std.f32.max(m, t.samples[i * 2].abs()) }
+    for i in 0..n { d[i] = d[i] * peak / m * std.f32.min((n - i).to_f32() / 400.0, 1.0) }
+    d
+}
+
+fn retro(chippy: bool, i: u64, up: bool) -> Vec<f32> {
+    let t = audio.sfx.Track.new(audio.ms_to_ns(if up { 50.0 } else { 90.0 }), 48000)
+    let v = 0.93 + i.to_f64() * 0.028
+    match (chippy, up) {
+        (true, false) => { chip(mut t, 0.0, 26.0, [523.25f64, 587.33, 659.25, 783.99, 880.0, 1046.5][i], 0.6); chip(mut t, 26.0, 40.0, [1046.5f64, 1174.7, 1318.5, 1568.0, 1760.0, 2093.0][i], 0.4) }
+        (true, true) => chip(mut t, 0.0, 12.0, 196.0 * v, 0.4)
+        (false, false) => { t.glide_tone(0, 62.0, 360.0 * v, 1180.0 * v, 0.0, 0.0, 0.7); t.tap(0, 210.0 * v, 0.6, 40.0, 0.1, 0.0, 0.2) }
+        (false, true) => t.glide_tone(0, 34.0, 820.0 * v, 1500.0 * v, 0.0, 0.0, 0.5)
+    }
+    trim(move t, if up { 0.12 } else { 0.5 })
+}
+
+fn cue_clip(f: Fx) -> Vec<f32> {
+    let t = audio.sfx.Track.new(audio.ms_to_ns(match f { .Ring => 2600.0, .Tune => 800.0, .Done => 900.0, .Haha => 420.0, _ => 120.0 }), 48000)
+    match f {
+        .Click => t.tap(0, 880.0, 0.7, 28.0, 0.3, 0.0, 0.5)
+        .Blip => { chip(mut t, 0.0, 34.0, 659.25, 0.5); chip(mut t, 34.0, 50.0, 987.77, 0.5) }
+        .Tune => {
+            let lp: f32 = 0.0
+            for i in 0..t.frames() {
+                let u = i.to_f32() / t.frames().to_f32()
+                let n = t.white_noise().to_f32()
+                lp += (n - lp) * (0.25 + 0.2 * std.f32.sin(u * 19.0))
+                let e = std.f32.min(u * 12.0, 1.0) * (0.55 + 0.45 * std.f32.sin(u * 47.0 + std.f32.sin(u * 23.0) * 3.0))
+                t.samples[i * 2] += lp * e * 0.4
+                t.samples[i * 2 + 1] += lp * e * 0.4
+            }
+            t.glide_tone(40000000, 300.0, 420.0, 2100.0, 0.0, 0.0, 0.16)
+            t.glide_tone(330000000, 260.0, 1900.0, 640.0, 0.0, 0.0, 0.14)
+            t.glide_tone(560000000, 200.0, 760.0, 1240.0, 0.0, 0.0, 0.1)
+        }
+        .Ring => for b in 0..3u64 { for k in 0..9u64 { t.strike(b * 800000000 + k * 62000000, .Bell, if k % 2 == 0 { 2093.0 } else { 2489.0 }, 300.0, 0.7, 0.0, 0.3) } }
+        .Done => for (hz, i) in [(523.25f64, 0.0f64), (659.25, 1.0), (783.99, 2.0), (1046.5, 3.0), (1318.5, 5.0), (1568.0, 6.0)] { chip(mut t, i * 85.0, if i > 5.0 { 380.0 } else { 120.0 }, hz, 0.4) }
+        .Haha => for (hz, i) in [(880.0f64, 0.0f64), (739.99, 1.0), (880.0, 2.0), (739.99, 3.0), (659.25, 4.0)] { chip(mut t, i * 74.0, 46.0, hz, 0.4) }
+        .Key => {}
+    }
+    trim(move t, match f { .Ring => 0.42, .Tune => 0.3, .Done => 0.34, _ => 0.2 })
+}
+
+pub struct Clip { pub kind: u64, pub d: Vec<f32> }
+@derive(Copy) struct Voice { cue: bool, c: u64, at: f32, step: f32, l: f32, r: f32 }
+
+pub struct Mixer {
+    pub cues: Vec<Vec<f32>> = []
+    pub bank: Vec<Clip> = []
+    pack: u64 = 0
+    v: Vec<Voice> = []
+    seed: u64 = 77
+    last: u64 = 0
+    cur: Vec<f32> = []
+    ci: u64 = 0
+    gen: u64 = 0
+    fade: f32 = 0.0
+    env: f32 = 0.0
+    dry: u64 = 0
+}
+
+pub fn Mixer.new() -> Mixer {
+    let m = Mixer {}
+    for f in [Fx.Click, Fx.Blip, Fx.Tune, Fx.Ring, Fx.Done, Fx.Haha] { m.cues.push(cue_clip(f)) }
+    m
+}
+
+pub fn Mixer.load(mut m: Mixer, pack: u64) needs { Blob } {
+    m.pack = pack
+    m.bank.clear()
+    m.v.clear()
+    let at: u64 = 0
+    for c in CLIPS {
+        let n = c[2].to_u64()
+        if c[0].to_u64() == pack {
+            let b: Vec<u8> = Vec.filled(n * 2, 0)
+            Blob.keys(b, at, n * 2)
+            let d: Vec<f32> = Vec.with_capacity(n)
+            for i in 0..n { d.push((b[i * 2].to_u16() | (b[i * 2 + 1].to_u16() << 8)).to_i16().to_f32() / 32768.0) }
+            m.bank.push(Clip { kind: c[1].to_u64(), d })
+        }
+        at += n * 2
+    }
+    if m.bank.is_empty() && pack > 0 { for i in 0..9u64 { m.bank.push(Clip { kind: if i > 5 { 8 } else { 0 }, d: retro(PACKS[pack] == "gameboy", i % 6, i > 5) }) } }
+}
+
+fn Mixer.rand(mut m: Mixer, n: u64) -> u64 {
+    m.seed = (m.seed * 1103515245 + 12345) % 2147483648
+    (m.seed >> 9) % n
+}
+
+fn Mixer.pick(mut m: Mixer, kind: u64) -> Option<u64> {
+    let n: u64 = 0
+    for c in m.bank { if c.kind == kind { n += 1 } }
+    if n == 0 { return .None }
+    let k = m.rand(n)
+    for i in 0..m.bank.len() {
+        if m.bank[i].kind != kind { continue }
+        if k == 0 {
+            if i == m.last && n > 1 { k = 1; if i + 1 >= m.bank.len() || m.bank[i + 1].kind != kind { return .Some(i - 1) }; continue }
+            return .Some(i)
+        }
+        k -= 1
+    }
+    .None
+}
+
+pub fn Mixer.key(mut m: Mixer, kind: u64, vol: u64, wait: f32) {
+    let step = 0.98 + m.rand(41).to_f32() / 1000.0
+    let c = match m.pick(kind) {
+        .Some(i) => i
+        .None => {
+            if kind % 8 == 0 { return }
+            step *= [1.0f32, 0.84, 0.78, 1.14, 0.92][(kind % 8)]
+            match m.pick(kind / 8 * 8) { .Some(i) => i, .None => return }
+        }
+    }
+    m.last = c
+    let g = vol.to_f32() / 10.0
+    let pan = m.rand(201).to_f32() / 1000.0 - 0.1
+    g = g * g * 1.5 * (0.88 + m.rand(100).to_f32() / 420.0)
+    if m.v.len() > 23 { let _ = try m.v.remove(0) }
+    m.v.push(Voice { cue: false, c, at: 0.0 - wait * 48000.0, step, l: g * (1.0 - pan), r: g * (1.0 + pan) })
+}
+
+pub fn Mixer.cue(mut m: Mixer, f: Fx, vol: u64) {
+    if f == .Key { for i in 0..5u64 { m.key([0u64, 0, 0, 1, 2][i], vol, [0.0f32, 0.12, 0.23, 0.36, 0.56][i]) }; return }
+    let g = std.num.max(vol, 3).to_f32() / 10.0
+    let c: u64 = match f { .Click => 0, .Blip => 1, .Tune => 2, .Ring => 3, .Done => 4, _ => 5 }
+    m.v.push(Voice { cue: true, c, at: 0.0, step: 1.0, l: g * g * 1.6, r: g * g * 1.6 })
+}
+
+pub fn Mixer.render(mut m: Mixer, mut out: Vec<f32>, n: u64, bus: Bus, pcm: std.sync.Channel<Pcm>) {
+    out.clear()
+    for _ in 0..n * 2 { out.push(0.0) }
+    let gen = get(bus.gen)
+    let a = get(bus.avol).to_f32() / 10.0
+    if gen != m.gen { m.gen = gen; m.cur.clear(); m.ci = 0; m.fade = 0.0; m.dry = 0 }
+    let sum: f32 = 0.0
+    let i: u64 = 0
+    while i < n * 2 {
+        if m.ci >= m.cur.len() {
+            match pcm.try_recv() {
+                .Ok(c) => { m.ci = 0; if c.gen == gen { m.cur = move c.d } else { m.cur.clear() }; if m.cur.is_empty() { continue } }
+                .Err(_) => { m.cur.clear(); m.ci = 0; m.dry += 1; break }
+            }
+            m.dry = 0
+        }
+        let s = m.cur[m.ci]
+        if i % 2 == 0 { m.fade = std.f32.min(m.fade + 0.00003, 1.0) }
+        out[i] = s * m.fade * a * a
+        sum += s * s
+        m.ci += 1
+        i += 1
+    }
+    let live = get(bus.live)
+    if get(bus.air) == 0 { set(bus.live, 0) } else if m.fade > 0.0 && m.dry < 60 { set(bus.live, 2) } else if live == 2 { set(bus.live, 1) }
+    let e = std.f32.sqrt(sum / (n * 2 + 1).to_f32())
+    m.env = if e > m.env { e } else { m.env * 0.9 + e * 0.1 }
+    set(bus.beat, std.f32.min(m.env * 700.0, 255.0).to_u64())
+    let j: u64 = 0
+    while j < m.v.len() {
+        let v = m.v[j]
+        let len = (if v.cue { m.cues[v.c].len() } else { m.bank[v.c].d.len() }) - 1
+        for q in 0..n {
+            if v.at >= 0.0 {
+                let k = v.at.to_u64()
+                if k >= len { break }
+                let f = v.at - k.to_f32()
+                let (x, y) = if v.cue { (m.cues[v.c][k], m.cues[v.c][k + 1]) } else { (m.bank[v.c].d[k], m.bank[v.c].d[k + 1]) }
+                let s = x + (y - x) * f
+                out[q * 2] += s * v.l
+                out[q * 2 + 1] += s * v.r
+            }
+            v.at += v.step
+        }
+        if v.at >= len.to_f32() { let _ = try m.v.remove(j); continue }
+        m.v[j] = v
+        j += 1
+    }
+    for q in 0..n * 2 { let x = out[q]; if x > 0.7 || x < -0.7 { out[q] = std.f32.tanh(x) * 1.158 } }
+}
+
+pub fn engine(bus: Bus, pcm: std.sync.Channel<Pcm>, cues: std.sync.Channel<Fx>) needs { Os, Blob } {
+    let m = Mixer.new()
+    let o = Out {}
+    Os.open(mut o)
+    let buf: Vec<f32> = []
+    let taps: Vec<u8> = []
+    while get(bus.stop) == 0 {
+        taps.clear()
+        let n = Os.wait(mut o, mut taps)
+        let vol = get(bus.kvol)
+        if m.pack != get(bus.keys) { m.load(get(bus.keys)) }
+        for t in taps {
+            m.key(t.to_u64(), vol, 0.0)
+            let _ = if t < 8 { bus.dn.fetch_add(1, .Relaxed) } else { bus.up.fetch_add(1, .Relaxed) }
+        }
+        while cues.try_recv() is .Ok(f) { m.cue(f, vol) }
+        if n == 0 { continue }
+        m.render(mut buf, n, bus, pcm)
+        Os.play(mut o, buf, n)
+    }
+}
+
+pub fn tape(seed: u64, part: u64) -> Vec<f32> {
+    let bpm = 70.0 + (seed % 4).to_f64() * 3.0
+    let g = audio.Groove.mpc(bpm, 58.0).with_humanize_ms(5.0).with_seed(seed + part)
+    let key = audio.Key.major([5u8, 0, 10, 3, 8][(seed % 5)])
+    let sc = audio.Score.new(g, key, g.grid.bars_ns(5))
+    let kit = audio.Rack.braun_kit().warm(0.9).bright(0.22).room(0.25).grit(0.3)
+    let ep = audio.Rack.glass_fm_pluck().warm(0.95).bright(0.16).room(0.5).tight(0.2)
+    let sub = audio.Rack.warm_analog_sub().bright(0.2)
+    if part > 0 || seed % 2 == 0 {
+        sc.drums(kit, .Kick, 1, 4, ["x.....x...x.....", "x......x..x.....", "x.........x..x.."][(seed / 5 % 3)], "9.....6...8.....")
+        sc.drums(kit, .Rim, 1, 4, "....x.......x...", "....7.......7...")
+        sc.drums(kit, .Clap, 1, 4, "....x.......x...", "....3.......3...")
+    }
+    sc.drums(kit, .ClosedHat, 1, 4, "x.x.x.x.x.x.x.xx", "5.3.5.3.5.3.4.32")
+    let prog: [[i32; 4]; 4] = [[1, 6, 2, 5], [4, 3, 2, 1], [1, 3, 4, 5], [6, 4, 1, 5]]
+    let p = prog[((seed / 15 + part / 2) % 4)]
+    for b in 0..4u32 {
+        let root = p[b.to_u64()]
+        let at = g.grid.bar_step_ns(b + 1, 0)
+        for (k, d) in [(0u64, 0i32), (1, 2), (2, 4), (3, 6), (4, 8)] {
+            let midi = key.degree_midi(root + d, 4).to_f32()
+            sc.glass(audio.GlassSpec { rack: ep, at_ns: at + k * 21000000, midi, vel: 0.42, pan: k.to_f32() * 0.16 - 0.32, attack_ms: 6.0, decay_mul: 3.2, detune_cents: 4.0 })
+            if b % 2 == 1 && k > 0 { sc.glass(audio.GlassSpec { rack: ep, at_ns: g.grid.bar_step_ns(b + 1, 10) + k * 9000000, midi, vel: 0.24, pan: 0.3 - k.to_f32() * 0.12, attack_ms: 4.0, decay_mul: 1.6 }) }
+        }
+        let low = key.degree_midi(root, 2).to_f32()
+        sc.bass_note_ns(sub, at, g.grid.step_ns() * 6, low, 0.7, 0.0)
+        sc.bass_note_ns(sub, g.grid.bar_step_ns(b + 1, 10), g.grid.step_ns() * 4, low, 0.55, 0.0)
+        for s in 0..4u32 {
+            let r = rnd(seed * 97 + part * 16 + (b * 4 + s).to_u64())
+            if part > 0 && r % 5 < 2 { sc.chip_note(audio.ChipSpec { at_ns: g.step_time_ns(b * 16 + s * 4 + (r / 8 % 2).to_u32() * 2, 9), dur_ns: 260000000, midi: key.degree_midi([1i32, 2, 3, 5, 6][(r / 16 % 5)], 5).to_f32(), vel: 0.2, pan: 0.25, wave: .Triangle, release_ms: 160.0, room: 0.5 }) }
+        }
+    }
+    sc.grit_fx(audio.GritSpec { bits: 11.0, downsample: 2.2, drive: 0.3, chorus_mix: 0.34, chorus_rate_hz: 0.5, chorus_depth_ms: 3.0 })
+    let b = sc.bounce_raw(audio.KitBank.empty())
+    move b.samples
+}
+
+fn vinyl(mut d: Vec<f32>, seed: u64, gain: f32) {
+    let lp: f32 = 0.0
+    for i in 0..d.len() / 2 {
+        let r = rnd(i + seed * 7919)
+        lp += ((r % 2001).to_f32() / 1000.0 - 1.0 - lp) * 0.3
+        let pop: f32 = if r % 6100 == 0 { 0.08 } else if r % 1700 == 0 { 0.024 } else { 0.0 }
+        for c in 0..2u64 { d[i * 2 + c] = std.f32.tanh(d[i * 2 + c] * gain) + lp * 0.006 + pop }
+    }
+}
+
+fn push(bus: Bus, pcm: std.sync.Channel<Pcm>, gen: u64, move d: Vec<f32>) -> bool needs { Os } {
+    let p = Pcm { gen, d: move d }
+    loop {
+        if get(bus.gen) != gen || get(bus.stop) != 0 { return false }
+        match pcm.try_send(move p) {
+            .Ok(_) => return true
+            .Err(.Full { item }) => p = move item
+            .Err(.Closed { .. }) => return false
+        }
+        Os.nap(8)
+    }
+}
+
+pub fn tuner(bus: Bus, pcm: std.sync.Channel<Pcm>, seed: u64) needs { Os } {
+    let side = seed
+    while get(bus.stop) == 0 {
+        let gen = get(bus.gen)
+        let st = get(bus.air)
+        if st == 0 { Os.nap(40); continue }
+        set(bus.live, 1)
+        if st == 1 {
+            let song: Vec<Vec<f32>> = []
+            let tail: Vec<f32> = []
+            let at: u64 = 0
+            side += 1
+            loop {
+                if song.len() < 4 { song.push(tape(side, at)) }
+                let d = song[at % 4].clone()
+                let bar = d.len() / 10 * 2
+                for i in 0..tail.len() { d[i] += tail[i] }
+                tail = d.view_of()[d.len() - bar..d.len()].to_vec()
+                d.truncate(d.len() - bar)
+                vinyl(mut d, at, 0.72)
+                let i: u64 = 0
+                while i < d.len() && push(bus, pcm, gen, d.view_of()[i..std.num.min(i + 2048, d.len())].to_vec()) { i += 2048 }
+                if i < d.len() { break }
+                at += 1
+            }
+            continue
+        }
+        let d = Os.tune(AIR[st].2)
+        let ok = d.rd != 0
+        let b: Vec<f32> = []
+        while ok && Os.read(d, get(bus.avol), mut b) { for i in 0..b.len() { b[i] *= 0.6 }; if !push(bus, pcm, gen, move b) { break }; b = [] }
+        Os.stop(d)
+        if get(bus.gen) == gen {
+            set(bus.live, 3)
+            for _ in 0..60u64 { if get(bus.gen) == gen && get(bus.stop) == 0 { Os.nap(50) } }
+        }
+    }
+}

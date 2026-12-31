@@ -1,0 +1,25 @@
+Package {
+    name: "type_with_me"
+    version: "0.1.0"
+    entry: "twm.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "audio.sfx", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["CoInitializeEx", "CoCreateInstance", "CreateEventW", "MsgWaitForMultipleObjectsEx", "PeekMessageW", "SetWindowsHookExW", "CallNextHookEx", "GetCurrentThreadId", "PostThreadMessageW", "GetLocalTime", "Sleep", "ExitProcess", "memcpy", "MFStartup", "MFCreateMediaType", "MFCreateSourceReaderFromURL", "twm_*", "GetForegroundWindow", "SetForegroundWindow", "FindWindowExW", "GetWindowThreadProcessId", "GetCurrentProcessId", "GetClassNameW", "AudioQueue*", "dispatch_*", "CGEventSourceCounterForEventType", "memmove", "@indirect"]
+        common: Link { c_sources: ["keys.c"], c_flags: ["-std=c23"] }
+        macos: Link {
+            c_sources: ["mac.m"]
+            c_flags: ["-fobjc-arc"]
+            frameworks: ["AudioToolbox", "AVFoundation", "CoreGraphics", "Foundation"]
+        }
+        windows: Link {
+            libs: ["ole32", "user32", "kernel32", "mfplat", "mfreadwrite", "mfuuid"]
+            ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"]
+        }
+    }
+    windows: Windows { icon: "icon.ico", product: "type with me", description: "type with me" }
+}

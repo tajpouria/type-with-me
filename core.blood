@@ -1,0 +1,261 @@
+namespace twm
+
+pub const SPOTS: [str; 6] = ["plants", "pictures", "rugs", "lamps", "window", "hanging"]
+pub const GOODS: [str; 24] = ["a little plant", "a leafy plant", "a tall plant", "a cactus", "a mountain picture", "a self portrait", "a boat picture", "a moon picture", "a rug", "a striped rug", "a checkered rug", "a dotted rug", "a floor lamp", "a globe lamp", "a paper lamp", "a reading lamp", "curtains", "tied curtains", "window blinds", "little flags", "a hanging plant", "a lantern", "a star mobile", "a wind chime"]
+pub const PRICE: [u64; 24] = [5, 120, 300, 600, 20, 150, 350, 700, 40, 180, 400, 800, 60, 220, 500, 1000, 50, 200, 450, 900, 30, 160, 420, 850]
+pub const AIR: [(str, str, str); 7] = [("off", "", ""), ("home tape", "88.1", ""), ("laut lofi", "91.4", "https://stream.laut.fm/lofi"), ("chillhop", "94.3", "https://streams.fluxfm.de/Chillhop/mp3-128/"), ("chillsynth", "97.7", "https://stream.nightride.fm/chillsynth.mp3"), ("nightwave", "101.2", "https://radio.plaza.one/mp3"), ("mellow mix", "105.5", "https://stream.radioparadise.com/mellow-128")]
+pub const NAMES: [str; 14] = ["momo", "pip", "juno", "otis", "wren", "miso", "bean", "ziggy", "fern", "kit", "olive", "remy", "sunny", "milo"]
+pub const TAPS: u64 = 6
+pub const SIZES: [str; 4] = ["small", "medium", "large", "extra large"]
+
+@derive(Copy, Eq, Show) pub enum Hot { None, Room, Menu, Shut, Radio, Clock, Keys, Pal, Close, Go, Skip, Yes, No, Shelf, Bar, Shop, Who, Dice, Del, Ok, Row { i: u64, up: bool }, Level { i: u64, v: u64 }, Letter { c: u8 }, Flip { up: bool }, Buy { i: u64 }, Look { i: u64 } }
+@derive(Copy, Eq, Show) pub enum Card { None, Menu, Clock, Shop, Bye }
+@derive(Copy, Eq, Show) pub enum Pomo { Off, Work, Rest }
+@derive(Copy, Eq, Show) pub enum Pal { Sit, Rise, Out, Away, In, Sip, Back }
+@derive(Copy, Eq, Show) pub enum Fx { Click, Blip, Tune, Ring, Done, Haha, Key }
+
+@derive(std.Json)
+pub struct Save {
+    pub name: str = ""
+    pub taps: u64 = 0
+    pub done: u64 = 0
+    pub base: u64 = 0
+    pub paid: u64 = 0
+    pub coins: u64 = 0
+    pub own: u64 = 0
+    pub room: u64 = 0
+    pub sound: str = "everglide crystal purple"
+    pub kvol: u64 = 6
+    pub air: u64 = 0
+    pub last: u64 = 1
+    pub avol: u64 = 5
+    pub ink: u64 = 1
+    pub size: u64 = 2
+    pub placed: bool = false
+    pub x: i64 = 0
+    pub y: i64 = 0
+    pub work: u64 = 25
+    pub rest: u64 = 5
+    pub toms: u64 = 0
+    pub day: i64 = 0
+}
+
+pub struct App {
+    pub s: Save
+    pub now: u64 = 0
+    pub mins: u64 = 600
+    pub strokes: u64 = 0
+    pub key_t: u64 = 0
+    pub card: Card = .None
+    pub hot: Hot = .None
+    pub mx: i64 = -1
+    pub my: i64 = -1
+    pub pomo: Pomo = .Off
+    pub until: u64 = 0
+    pub ring: u64 = 0
+    pub pal: Pal = .Sit
+    pub px: f32 = 0.0
+    pub pal_t: u64 = 0
+    pub party: u64 = 0
+    pub grin: u64 = 0
+    pub woke: u64 = 0
+    pub roll: u64 = 0
+    pub naming: bool = false
+    pub tune: u64 = 0
+    pub live: u64 = 0
+    pub beat: u64 = 0
+    pub quit: bool = false
+    pub page: u64 = 0
+    pub fresh: u64 = 0
+    pub drop: u64 = 0
+    pub placed: u64 = 0
+    pub vol: u64 = 0
+    pub fx: Vec<Fx> = []
+}
+
+pub fn goal(done: u64) -> u64 { [50u64, 100, 200, 300, 500][std.num.min(done, 4)] }
+pub fn pay(done: u64) -> u64 { goal(done) / 10 }
+pub fn Save.owns(s: Save, i: u64) -> bool { (s.own >> i) & 1 == 1 }
+pub fn Save.at(s: Save, spot: u64) -> Option<u64> { let v = (s.room >> (spot * 3)) & 7; if v > 0 { .Some(v - 1) } else { .None } }
+pub fn Save.has(s: Save, i: u64) -> bool { s.at(i / 4) == .Some(i % 4) }
+fn Save.put(mut s: Save, spot: u64, v: u64) { s.room = s.room - (s.room & (7 << (spot * 3))) + (v << (spot * 3)) }
+fn Save.earn(mut s: Save) { while s.paid < s.done { s.coins += pay(s.paid); s.paid += 1 } }
+pub fn App.treat(a: App) -> bool { for i in 0..24u64 { if !a.s.owns(i) && a.s.coins >= PRICE[i] { return true } }; false }
+pub fn App.words(a: App) -> u64 { a.s.taps / TAPS }
+pub fn App.need(a: App) -> u64 { goal(a.s.done) - std.num.min(a.words() - std.num.min(a.s.base, a.words()), goal(a.s.done)) }
+pub fn App.left(a: App) -> u64 { if a.until > a.now { (a.until - a.now + 999) / 1000 } else { 0 } }
+pub fn App.since(a: App) -> u64 { a.now - std.num.min(a.key_t, a.now) }
+pub fn App.typing(a: App) -> bool { a.strokes > 0 && a.since() < 900 }
+pub const IDLE: u64 = 60000
+pub fn App.reading(a: App) -> bool { a.pal == .Sit && a.pomo == .Work && a.since() > IDLE && a.grin < a.now && a.ring < a.now }
+pub fn App.asleep(a: App) -> bool { a.pal == .Sit && a.since() > IDLE && a.ring < a.now && !a.naming && a.pomo != .Work }
+
+pub fn pack_of(name: str) -> u64 {
+    for i in 0..PACKS.len() { if PACKS[i] == name { return i } }
+    PACKS.len()
+}
+
+pub fn plain(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-' }
+
+pub fn Save.fit(move s: Save) -> Save {
+    for i in 0..s.name.len() { if i > 7 || !plain(s.name.byte(i)) { s.name = ""; break } }
+    if pack_of(s.sound) == PACKS.len() { s.sound = "everglide crystal purple" }
+    s.kvol = std.num.min(s.kvol, 10)
+    s.avol = std.num.min(s.avol, 10)
+    s.air %= 7
+    s.last = std.num.clamp(s.last, 1, 6)
+    s.ink %= INKS.len()
+    s.size = std.num.clamp(s.size, 1, 4)
+    s.work = std.num.clamp(s.work, 5, 90)
+    s.rest = std.num.clamp(s.rest, 1, 30)
+    s.taps = std.num.min(s.taps, 1000000000000)
+    s.done = std.num.min(s.done, 1000000)
+    s.base = std.num.min(s.base, s.taps / TAPS)
+    s.paid = std.num.min(s.paid, s.done)
+    s.coins = std.num.min(s.coins, 1000000000)
+    s.own &= 0xffffff
+    s.room &= 0x3ffff
+    for i in 0..6u64 { if s.at(i) is .Some(v) { if v > 3 || !s.owns(i * 4 + v) { s.put(i, 0) } } }
+    s.earn()
+    s
+}
+
+pub fn App.start(move s: Save) -> App {
+    let fresh = s.name.is_empty()
+    App { s: move s, naming: fresh }
+}
+
+fn App.stir(mut a: App) { a.key_t = std.num.max(a.key_t, a.now - std.num.min(a.now, 1000)) }
+
+fn App.phase(mut a: App, p: Pomo, bell: bool) {
+    a.pomo = p
+    a.stir()
+    a.until = a.now + (if p == .Work { a.s.work } else { a.s.rest }) * 60000
+    if bell { a.ring = a.now + 2600; a.fx.push(.Ring) }
+    if p == .Rest && a.pal == .Sit { a.pal = .Rise; a.pal_t = a.now }
+}
+
+pub fn App.tick(mut a: App, now: u64, mins: u64, day: i64) {
+    let dt = std.num.min(now - std.num.min(a.now, now), 200).to_f32() * 0.018
+    a.now = std.num.max(now, a.now)
+    a.mins = mins
+    if a.s.day != day { a.s.day = day; a.s.toms = 0 }
+    if a.pomo != .Off && a.now >= a.until {
+        if a.pomo == .Work { a.s.toms += 1; a.phase(.Rest, true) } else { a.phase(.Work, true) }
+    }
+    let rest = a.pomo == .Rest
+    if a.fresh > 0 && a.card != .Shop {
+        a.drop = a.fresh
+        a.fresh = 0
+        a.placed = a.now
+        if a.pal != .Away { a.grin = a.now + 1500; a.fx.push(.Haha) }
+    }
+    let t = a.now - std.num.min(a.pal_t, a.now)
+    let was = a.pal
+    match a.pal {
+        .Sit => {}
+        .Rise => if t > 1100 { a.pal = if rest { .Out } else { .Back } }
+        .Out => { a.px -= dt; if a.px <= -96.0 { a.pal = .Away } }
+        .Away => if !rest || t > std.num.min(a.s.rest * 21000, 60000) { a.pal = .In }
+        .In => { a.px += dt; if a.px >= -26.0 { a.pal = if rest { .Sip } else { .Back } } }
+        .Sip => if !rest { a.pal = .Back }
+        .Back => { a.px += dt; if a.px >= 0.0 { a.px = 0.0; a.pal = if rest { .Rise } else { .Sit } } }
+    }
+    if a.pal != was { a.pal_t = a.now }
+}
+
+pub fn App.tap(mut a: App, downs: u64, ups: u64) {
+    if downs > 0 { a.strokes += downs; a.key_t = a.now }
+    a.s.taps += ups
+    while a.words() >= a.s.base + goal(a.s.done) {
+        a.s.base += goal(a.s.done)
+        a.s.done += 1
+        a.party = a.now + 4000
+        a.fx.push(.Done)
+        a.s.earn()
+    }
+}
+
+fn turn(v: u64, up: bool, lo: u64, hi: u64, by: u64) -> u64 {
+    if up { std.num.min(v + by, hi) } else if v < lo + by { lo } else { v - by }
+}
+
+fn spin(v: u64, up: bool, n: u64) -> u64 { (v + if up { 1 } else { n - 1 }) % n }
+
+fn App.dial(mut a: App, to: u64) {
+    if to == a.s.air { return }
+    a.s.air = to
+    if to > 0 { a.s.last = to; a.tune = a.now; a.fx.push(.Tune) } else { a.fx.push(.Click) }
+}
+
+fn App.dice(mut a: App) {
+    a.roll = (a.roll * 5 + a.now / 13 + 3) % 14
+    if NAMES[a.roll] == a.s.name { a.roll = (a.roll + 1) % 14 }
+    a.s.name = NAMES[a.roll].clone()
+}
+
+fn App.trade(mut a: App, i: u64) -> Fx {
+    let spot = i / 4
+    let bit = 1u64 << spot
+    if a.s.has(i) { a.s.put(spot, 0); a.fresh -= a.fresh & bit; return .Click }
+    let new = !a.s.owns(i)
+    if new {
+        if a.s.coins < PRICE[i] { return .Click }
+        a.s.coins -= PRICE[i]
+        a.s.own |= 1u64 << i
+    }
+    a.s.put(spot, i % 4 + 1)
+    a.fresh |= bit
+    if new { .Done } else { .Click }
+}
+
+pub fn App.act(mut a: App, h: Hot, alt: bool) {
+    let f: Fx = .Click
+    match h {
+        .None | .Room | .Shelf | .Bar | .Look { .. } => return
+        .Menu => a.card = if a.card == .Menu { .None } else { .Menu }
+        .Clock => a.card = if a.card == .Clock { .None } else { .Clock }
+        .Shop => a.card = if a.card == .Shop { .None } else { .Shop }
+        .Flip { up } => a.page = spin(a.page, up, 6)
+        .Buy { i } => f = a.trade(i)
+        .Close => a.card = .None
+        .Shut => a.card = if a.card == .Bye { .None } else { .Bye }
+        .Yes => a.quit = true
+        .No => a.card = .None
+        .Who => { a.card = .None; a.naming = true }
+        .Radio => { a.dial(if alt { if a.s.air > 0 { 0 } else { a.s.last } } else if a.s.air == 0 { a.s.last } else { a.s.air % 6 + 1 }); return }
+        .Keys => { a.s.sound = PACKS[spin(pack_of(a.s.sound), !alt, PACKS.len())].clone(); f = .Key }
+        .Pal => if a.asleep() { a.stir(); a.woke = a.now + 900; f = .Blip } else { a.grin = a.now + 1500; f = .Haha }
+        .Go => if a.pomo == .Off { a.card = .None; a.phase(.Work, false) } else { a.pomo = .Off; a.ring = 0; a.stir() }
+        .Skip => a.until = a.now
+        .Letter { c } => { if a.s.name.len() < 8 && c < 128 { a.s.name.push_byte(c) }; a.strokes += 1; a.key_t = a.now; return }
+        .Del => { let n = a.s.name.len(); if n > 0 { a.s.name = a.s.name[0..n - 1].clone() } }
+        .Dice => { a.dice(); f = .Blip }
+        .Ok => if !a.s.name.is_empty() { a.naming = false; a.card = .None; f = .Done } else { return }
+        .Level { i, v } => if i == 1 { a.s.kvol = std.num.min(v, 10); f = .Key } else { a.s.avol = std.num.min(v, 10) }
+        .Row { i, up } => {
+            if a.card == .Clock {
+                if i == 0 { a.s.work = turn(a.s.work, up, 5, 90, 5) } else { a.s.rest = turn(a.s.rest, up, 1, 30, 1) }
+            } else {
+                match i {
+                    0 => { a.s.sound = PACKS[spin(pack_of(a.s.sound), up, PACKS.len())].clone(); f = .Key }
+                    1 => { a.s.kvol = turn(a.s.kvol, up, 0, 10, 1); f = .Key }
+                    2 => a.s.avol = turn(a.s.avol, up, 0, 10, 1)
+                    3 => a.s.ink = spin(a.s.ink, up, INKS.len())
+                    _ => a.s.size = turn(a.s.size, up, 1, 4, 1)
+                }
+            }
+        }
+    }
+    a.fx.push(f)
+}
+
+pub fn App.wheel(mut a: App, h: Hot, up: bool) {
+    match h {
+        .Radio => { a.s.avol = turn(a.s.avol, up, 0, 10, 1); a.vol = a.now + 1500 }
+        .Keys => { a.s.kvol = turn(a.s.kvol, up, 0, 10, 1); a.vol = a.now + 1500; a.fx.push(.Key) }
+        .Row { i, .. } | .Level { i, .. } => a.act(.Row { i, up }, false)
+        .Flip { .. } | .Buy { .. } | .Look { .. } => a.act(.Flip { up: !up }, false)
+        _ => {}
+    }
+}

@@ -1,0 +1,12 @@
+Package {
+    name: "twm_web"
+    version: "0.1.0"
+    deps: [
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "audio.sfx", source: .Blood }
+    ]
+    ffi: Ffi {
+        symbols: ["twm_keys", "web_*"]
+        common: Link { ld_flags: ["--allow-undefined"] }
+    }
+}
