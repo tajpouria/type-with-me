@@ -1,3 +1,7 @@
 * text=auto eol=lf
 *.bin binary
 *.ico binary
+*.py linguist-detectable=false
+*.sh linguist-detectable=false
+*.mjs linguist-detectable=false
+src/docs/** linguist-detectable=false

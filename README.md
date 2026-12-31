@@ -12,3 +12,4 @@
 </p>
 <p align="center">he counts your key presses and guesses the words. what you type is never saved or sent.</p>
 <p align="center"><a href="src/licenses.txt">credits</a></p>
+<p align="center"><a href="https://blood-lang.org"><img src=".github/readme/blood.svg" alt="written in Blood"></a></p>
