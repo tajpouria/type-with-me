@@ -12,8 +12,8 @@ make() { blood build twm --target wasm32-unknown-unknown --emit cdylib --opt z -
 if [ "$1" = gifs ]; then
   swap web.blood 'if t == .Keys { return 2 }' ''
   make
-  mkdir -p "$web/../.github/readme"
-  node "$web/gifs.mjs" game.wasm "$web/../.github/readme" $2
+  mkdir -p "$web/../../.github/readme"
+  node "$web/gifs.mjs" game.wasm "$web/../../.github/readme" $2
   exit
 fi
 swap core.blood '* 0.018' '* 0.034'

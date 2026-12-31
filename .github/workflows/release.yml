@@ -19,6 +19,10 @@ jobs:
   windows:
     runs-on: windows-2025
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
     steps:
       - uses: actions/checkout@v7
       - name: Install Blood
@@ -44,12 +48,16 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: windows
-          path: out
+          path: src/out
           if-no-files-found: error
 
   mac:
     runs-on: macos-15
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+        working-directory: src
     steps:
       - uses: actions/checkout@v7
       - name: Install Blood
@@ -101,7 +109,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: mac
-          path: out
+          path: src/out
           if-no-files-found: error
 
   release:

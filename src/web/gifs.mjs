@@ -1,19 +1,6 @@
 import fs from "fs"
-const [wasm,out]=process.argv.slice(2),art=fs.readFileSync(new URL("../art.blood",import.meta.url),"utf8")
-const FONT=/FONT: str = "([^"]*)"/.exec(art)[1],COL=/PAL: [^=]*= \[(.*)\]/.exec(art)[1].match(/0x[0-9a-f]{6}/g).map(Number),INKS=/INKS: [^=]*= \[(.*)\]/.exec(art)[1].match(/[a-z]+/g)
-const NO=COL.length,g=new WebAssembly.Instance(new WebAssembly.Module(fs.readFileSync(wasm)),{}).exports
-g.__wasm_call_ctors()
-const RW=180,RN=RW*200,px=g.blood_alloc(RN,16)>>>0
-
-class Pic{
-  constructor(w,h,c=NO){this.w=w;this.h=h;this.d=new Uint8Array(w*h).fill(c)}
-  dot(x,y,c){if(x>=0&&y>=0&&x<this.w&&y<this.h)this.d[y*this.w+x]=c}
-  box(x,y,w,h,c){for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)this.dot(i,j,c)}
-  frame(x,y,w,h,c,f){this.box(x+1,y,w-2,h,c);this.box(x,y+1,w,h-2,c);this.box(x+1,y+1,w-2,h-2,f)}
-  text(s,x,y,c){for(const ch of s){const [rows,w]=glyph(ch);rows.forEach((m,r)=>{for(let q=0;q<5;q++)if(m>>q&1)this.dot(x+q,y+r,c)});x+=w+1}return x}
-}
-const glyph=ch=>{const o=(ch.charCodeAt(0)-32)*8,rows=[...FONT.slice(o,o+8)].map(c=>parseInt(c,32)),m=rows.reduce((a,b)=>a|b);return[rows,ch==" "?2:32-Math.clz32(m)]}
-const width=s=>[...s].reduce((n,c)=>n+glyph(c)[1]+1,-1)
+import {COL,INKS,NO,RW,RN,g,px,Pic,width,ARROW} from "./show.mjs"
+const out=process.argv[3]
 
 function lzw(d){
   const o=[];let bits=0,n=0,size=7,next=66,map=new Map
@@ -52,7 +39,6 @@ function button(name,s,dark){
   fs.writeFileSync(`${out}/${name}.svg`,`<svg xmlns="http://www.w3.org/2000/svg" width="${w*2.5}" height="${h*2.5}" viewBox="0 0 ${w} ${h}" shape-rendering="crispEdges"><path fill="${ink}" d="M1 0h${w-2}v1h1v${h-2}h-1v1H1v-1H0V1h1z"/><path fill="${paper}" d="M1 1h${w-2}v${h-2}H1z"/>${dark?`<path fill="${ink}" d="M2 2h${w-4}v${h-4}H2z"/>`:""}<path fill="${dark?paper:ink}" d="${d}"/></svg>\n`)
 }
 
-const ARROW=["#","##","#o#","#oo#","#ooo#","#oooo#","#ooooo#","#oooooo#","#oooo###","#o##o#","## #o#","    ##"]
 class Show{
   constructor(o={}){
     this.h=g.web_make();this.now=1e7;this.mins=o.mins??600;this.ink=1;this.frames=[];this.tone=0;this.live=0;this.mouse=null;this.down=0;this.cam=o.cam??[0,0];this.look=o.look
@@ -116,16 +102,12 @@ const SCENES={
     return s
   },
   focus(){
-    const s=new Show({done:2,words:40,own:[1,8],cam:[24,43],look:card("focus, then coffee")})
+    const s=new Show({done:2,words:40,own:[1,8],cam:[24,43],look:card("pomodoro clock")})
     s.point(120,150);s.run(300);s.click(90,76,500);s.run(300);s.click(90,131,500);s.mouse=null;g.web_move(s.h,0,0,0)
     s.run(600);for(let i=0;i<48;i++){s.set(9,1499000*(1-(i+1)/48)**2);if(i%2)s.key();s.run(50)}
     s.run(1400);while(s.get(4)!=1)s.run(50,null,2)
     s.set(16,99999);while(s.get(4)!=2)s.run(50,null,2)
     s.run(3400);return s
-  },
-  nap(){
-    const s=new Show({mins:1350,done:2,words:40,own:[1,8,16],cam:[48,43],look:card("stop typing, he naps")})
-    s.type(1800);s.run(700);s.set(7,61000);s.run(4700);return s
   },
   sounds(){
     const s=new Show({done:2,words:40,own:[1,8],cam:[24,63],look:card("25 typing sounds")})
